@@ -15,6 +15,7 @@ export interface SecretPattern {
   rule: string
   tag: string
   regex: RegExp
+  replacement?: 'whole' | 'bearer' | 'uri-password'
 }
 
 export interface RuntimePolicy {
@@ -37,8 +38,8 @@ const SECRET_PATTERNS: SecretPattern[] = [
     tag: 'PRIVATE_KEY',
     regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
   },
-  { rule: 'Bearer Token', tag: 'BEARER_TOKEN', regex: /Bearer\s+[A-Za-z0-9._-]{14,}/gi },
-  { rule: 'DB / URI Password', tag: 'URI_PASSWORD', regex: /:\/\/([^:\s/@]+):([^@\s/]+)@/g },
+  { rule: 'Bearer Token', tag: 'BEARER_TOKEN', regex: /Bearer\s+[A-Za-z0-9._-]{14,}/gi, replacement: 'bearer' },
+  { rule: 'DB / URI Password', tag: 'URI_PASSWORD', regex: /:\/\/([^:\s/@]+):([^@\s/]+)@/g, replacement: 'uri-password' },
 ]
 
 export function compileCustomRedactionPattern(
@@ -78,13 +79,13 @@ export function redactSecretsInValue(
 
       for (const pat of patterns) {
         pat.regex.lastIndex = 0
-        if (pat.rule === 'DB / URI Password') {
+        if (pat.replacement === 'uri-password') {
           next = next.replace(pat.regex, (full, user: string, pass: string) => {
             if (pass.startsWith('${') || pass.startsWith('[REDACTED:')) return full
             matches.push({ rule: pat.rule, preview: maskPreview(pass), path: curPath })
             return `://${user}:[REDACTED:${pat.tag}]@`
           })
-        } else if (pat.rule === 'Bearer Token') {
+        } else if (pat.replacement === 'bearer') {
           next = next.replace(pat.regex, (full) => {
             if (full.includes('${') || full.includes('[REDACTED:')) return full
             matches.push({ rule: pat.rule, preview: maskPreview(full), path: curPath })

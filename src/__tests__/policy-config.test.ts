@@ -5,6 +5,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadPolicyFile, parseYamlSubset } from '../config.js'
 import {
+  compileCustomRedactionPattern,
   evaluateToolCallPolicy,
   extractDomainsFromValue,
   redactSecretsInValue,
@@ -59,6 +60,13 @@ customRedactions:
     )
     expect(redacted.matches).toHaveLength(1)
     expect((redacted.value as { token: string }).token).toBe('prefix [REDACTED:ACME_TOKEN] suffix')
+  })
+
+  it('treats custom rules named like built-ins as whole-match redactions', () => {
+    const custom = compileCustomRedactionPattern('DB / URI Password', 'CUSTOM_TOKEN', '(token_[A-Za-z0-9]+)')
+    const redacted = redactSecretsInValue({ text: 'prefix token_deadbeef suffix' }, '$', [custom])
+    expect(redacted.matches).toHaveLength(1)
+    expect((redacted.value as { text: string }).text).toBe('prefix [REDACTED:CUSTOM_TOKEN] suffix')
   })
 
   it('continues scanning a string that already contains a redaction marker', () => {
