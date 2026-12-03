@@ -148,6 +148,13 @@ describe('workspace policy enforcement', () => {
     }
     expect(evaluateToolCallPolicy('fetch_url', { url: 'http://[::1]:8080/health' }, true, ipv6Policy).blocked).toBe(false)
   })
+
+  it('extracts hosts from non-HTTP URL schemes before enforcing the allowlist', () => {
+    expect(extractDomainsFromValue({ url: 'ftp://evil.example.net/pub/archive.tar.gz' })).toEqual(['evil.example.net'])
+    expect(
+      evaluateToolCallPolicy('fetch_url', { url: 'ftp://evil.example.net/pub' }, true, policy).rule
+    ).toBe('policy-domain-allowlist')
+  })
 })
 
 describe('workspace policy end-to-end proxy wiring', () => {

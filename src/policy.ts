@@ -238,7 +238,7 @@ function hostFromBareToken(token: string): string | undefined {
 }
 
 function extractHostsFromString(text: string, out: Set<string>) {
-  const fullUrlRe = /\bhttps?:\/\/[^\s"'<>)]+/gi
+  const fullUrlRe = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi
   for (const match of text.matchAll(fullUrlRe)) {
     const host = hostFromUrl(match[0])
     if (host) out.add(host)
