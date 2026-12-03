@@ -93,6 +93,11 @@ domains:
     })
   })
 
+  it('keeps trailing comments outside double-quoted regexes after escaped backslashes', () => {
+    const parsed = parseYamlSubset('regex: "acme\\\\" # trailing comment')
+    expect(parsed).toEqual({ regex: 'acme\\' })
+  })
+
   it('rejects invalid custom regexes with a clear error', () => {
     const file = writeTempPolicy(`
 customRedactions:

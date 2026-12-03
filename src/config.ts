@@ -7,15 +7,38 @@ interface YamlToken {
   line: number
 }
 
+function isEscapedByBackslashes(line: string, index: number): boolean {
+  let slashes = 0
+  for (let i = index - 1; i >= 0 && line[i] === '\\'; i--) slashes++
+  return slashes % 2 === 1
+}
+
 function stripYamlComment(line: string): string {
   let inSingle = false
   let inDouble = false
   for (let i = 0; i < line.length; i++) {
     const ch = line[i]
     const prev = i > 0 ? line[i - 1] : ''
-    if (ch === "'" && !inDouble) inSingle = !inSingle
-    else if (ch === '"' && !inSingle && prev !== '\\') inDouble = !inDouble
-    else if (ch === '#' && !inSingle && !inDouble && (i === 0 || /\s/.test(prev))) {
+
+    if (inSingle) {
+      if (ch === "'") {
+        if (line[i + 1] === "'") {
+          i++
+        } else {
+          inSingle = false
+        }
+      }
+      continue
+    }
+
+    if (inDouble) {
+      if (ch === '"' && !isEscapedByBackslashes(line, i)) inDouble = false
+      continue
+    }
+
+    if (ch === "'") inSingle = true
+    else if (ch === '"') inDouble = true
+    else if (ch === '#' && (i === 0 || /\s/.test(prev))) {
       return line.slice(0, i)
     }
   }
