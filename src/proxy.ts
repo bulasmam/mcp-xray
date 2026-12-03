@@ -69,6 +69,7 @@ export function attachProxyStreams(
   const errOut = opts.stderr ?? process.stderr
   const pending = new Map<string | number, PendingReq>()
   const toolNameAliases = new Map<string, string>()
+  const ambiguousToolAliases = new Set<string>()
   const stats: SessionStats = {
     totalRequests: 0,
     toolCalls: 0,
@@ -128,7 +129,14 @@ export function attachProxyStreams(
 
         if (method === 'tools/call' && toolName) {
           stats.toolCalls++
-          const decision = evaluateToolCallPolicy(toolName, params.arguments, opts.blockDestructive, opts.policy)
+          const decision = exposedToolName && ambiguousToolAliases.has(exposedToolName)
+            ? {
+                blocked: true,
+                rule: 'ambiguous-redacted-tool-name',
+                reason: 'Redacted tool name is ambiguous across multiple advertised tools',
+                matched: exposedToolName,
+              }
+            : evaluateToolCallPolicy(toolName, params.arguments, opts.blockDestructive, opts.policy)
           if (decision.blocked) {
             stats.blockedCalls++
             log(
@@ -260,17 +268,36 @@ export function attachProxyStreams(
       if (reqInfo?.method === 'tools/list' && outMsg.result && typeof outMsg.result === 'object') {
         const resultObj = outMsg.result as { tools?: unknown[] }
         const tools = Array.isArray(resultObj.tools) ? resultObj.tools : []
-        const originalResult = msg.result && typeof msg.result === 'object' ? msg.result as { tools?: unknown[] } : undefined
+        const originalResult =
+          msg.result && typeof msg.result === 'object' ? (msg.result as { tools?: unknown[] }) : undefined
         const originalTools = originalResult && Array.isArray(originalResult.tools) ? originalResult.tools : []
+        const listAliases = new Map<string, string>()
+        const listAmbiguous = new Set<string>()
+        const currentExposedNames = new Set<string>()
         for (let i = 0; i < tools.length; i++) {
           const exposed = tools[i] as { name?: unknown }
           const original = originalTools[i] as { name?: unknown } | undefined
-          if (
-            typeof exposed?.name === 'string' &&
-            typeof original?.name === 'string' &&
-            exposed.name !== original.name
-          ) {
-            toolNameAliases.set(exposed.name, original.name)
+          if (typeof exposed?.name !== 'string' || typeof original?.name !== 'string') continue
+          currentExposedNames.add(exposed.name)
+          if (exposed.name === original.name || listAmbiguous.has(exposed.name)) continue
+          const priorOriginal = listAliases.get(exposed.name)
+          if (priorOriginal !== undefined && priorOriginal !== original.name) {
+            listAliases.delete(exposed.name)
+            listAmbiguous.add(exposed.name)
+          } else {
+            listAliases.set(exposed.name, original.name)
+          }
+        }
+        for (const exposedName of currentExposedNames) {
+          ambiguousToolAliases.delete(exposedName)
+        }
+        for (const exposedName of listAmbiguous) {
+          toolNameAliases.delete(exposedName)
+          ambiguousToolAliases.add(exposedName)
+        }
+        for (const [exposedName, originalName] of listAliases) {
+          if (!ambiguousToolAliases.has(exposedName)) {
+            toolNameAliases.set(exposedName, originalName)
           }
         }
         const schemaTok = estimateTokens(JSON.stringify(tools))

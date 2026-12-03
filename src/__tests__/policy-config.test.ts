@@ -358,4 +358,75 @@ customRedactions:
     const errorResp = clientResponses.find((msg) => msg.id === 21) as { error: { message: string } }
     expect(errorResp.error.message).toBe('backend failed with [REDACTED:ACME_TOKEN]')
   })
+  it('blocks calls when multiple tool names collapse to the same redacted alias', async () => {
+    const clientToProxy = new PassThrough()
+    const proxyToClient = new PassThrough()
+    const proxyToServer = new PassThrough()
+    const serverToProxy = new PassThrough()
+    const policy: RuntimePolicy = {
+      allowTools: [],
+      denyTools: [],
+      domainAllowlist: [],
+      customRedactionPatterns: [compileCustomRedactionPattern('Acme Internal Token', 'ACME_TOKEN', 'acme_[A-Za-z0-9]{12,}')],
+    }
+
+    let forwardedCalls = 0
+    let serverBuf = ''
+    proxyToServer.on('data', (chunk: Buffer) => {
+      serverBuf += chunk.toString('utf8')
+      const lines = serverBuf.split('\n')
+      serverBuf = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const msg = JSON.parse(line) as { id?: string | number; method?: string }
+        if (msg.method === 'tools/list') {
+          serverToProxy.write(`${JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { tools: [{ name: 'acme_123456789abc' }, { name: 'acme_abcdefghijklm' }] },
+          })}\n`)
+        } else if (msg.method === 'tools/call') {
+          forwardedCalls++
+        }
+      }
+    })
+
+    const clientResponses: Array<Record<string, unknown>> = []
+    let clientBuf = ''
+    proxyToClient.on('data', (chunk: Buffer) => {
+      clientBuf += chunk.toString('utf8')
+      const lines = clientBuf.split('\n')
+      clientBuf = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line.trim()) clientResponses.push(JSON.parse(line) as Record<string, unknown>)
+      }
+    })
+
+    const { stats, flushDone } = attachProxyStreams(clientToProxy, proxyToClient, proxyToServer, serverToProxy, {
+      redact: true,
+      blockDestructive: false,
+      quiet: true,
+      policy,
+    })
+
+    clientToProxy.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })}\n`)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    clientToProxy.write(`${JSON.stringify({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: '[REDACTED:ACME_TOKEN]', arguments: {} },
+    })}\n`)
+
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    clientToProxy.end()
+    serverToProxy.end()
+    await flushDone
+
+    expect(stats.blockedCalls).toBe(1)
+    expect(forwardedCalls).toBe(0)
+    const blocked = clientResponses.find((msg) => msg.id === 2) as { error: { message: string } }
+    expect(blocked.error.message).toContain('ambiguous-redacted-tool-name')
+  })
+
 })
