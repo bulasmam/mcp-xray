@@ -1,8 +1,8 @@
-# mcp-xray — Live Stdio Firewall, Secret Redactor & Token Profiler for MCP Servers
+# @posewalker/mcp-xray — Live Stdio Firewall, Secret Redactor & Token Profiler for MCP Servers
 
+[![npm version](https://img.shields.io/npm/v/@posewalker/mcp-xray.svg?color=9af8ac)](https://www.npmjs.com/package/@posewalker/mcp-xray)
 [![License: MIT](https://img.shields.io/badge/License-MIT-9af8ac.svg)](LICENSE)
-[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20Runtime-63c27b.svg)](#why-mcp-xray)
-[![MCP Protocol](https://img.shields.io/badge/Protocol-JSON--RPC%202.0%20Stdio-2c593b.svg)](#quick-start)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20Runtime-63c27b.svg)](#security--firewall-rules-built-in)
 
 > **See what your MCP servers are actually executing, leaking, and costing in context tokens — before it reaches Claude Code, Cursor, Codex CLI, or Hermes.**
 
@@ -17,13 +17,16 @@
                                                    └─ Optional JSONL audit log (--log trace.jsonl)
 ```
 
-## Instant 10-Second Demo (No MCP Server Required)
+## Instant 5-Second Demo (Zero Install via `npx`)
 
 ```bash
-git clone https://github.com/bulasmam/mcp-xray.git
-cd mcp-xray
-npm install && npm run build
-node dist/cli.js demo
+npx -y @posewalker/mcp-xray demo
+```
+
+Or install globally:
+
+```bash
+npm i -g @posewalker/mcp-xray
 ```
 
 Example terminal output:
@@ -41,18 +44,18 @@ Example terminal output:
 
 ## Drop-In Usage in `.mcp.json` (Claude Code / Cursor / Windsurf)
 
-Simply prepend `mcp-xray --` in front of any existing MCP server command:
+Simply prepend `npx -y @posewalker/mcp-xray --` in front of any existing MCP server command:
 
 ```json
 {
   "mcpServers": {
     "github": {
       "command": "npx",
-      "args": ["-y", "mcp-xray", "--", "npx", "-y", "@modelcontextprotocol/server-github"]
+      "args": ["-y", "@posewalker/mcp-xray", "--", "npx", "-y", "@modelcontextprotocol/server-github"]
     },
     "postgres": {
       "command": "npx",
-      "args": ["-y", "mcp-xray", "--log", "/tmp/pg-mcp.jsonl", "--", "uvx", "mcp-server-postgres", "postgresql://..."]
+      "args": ["-y", "@posewalker/mcp-xray", "--log", "/tmp/pg-mcp.jsonl", "--", "uvx", "mcp-server-postgres", "postgresql://..."]
     }
   }
 }
@@ -61,8 +64,8 @@ Simply prepend `mcp-xray --` in front of any existing MCP server command:
 Or run directly from CLI:
 
 ```bash
-mcp-xray -- npx -y @modelcontextprotocol/server-filesystem ./repo
-mcp-xray audit /tmp/pg-mcp.jsonl
+npx -y @posewalker/mcp-xray -- npx -y @modelcontextprotocol/server-filesystem ./repo
+npx -y @posewalker/mcp-xray audit /tmp/pg-mcp.jsonl
 ```
 
 ## Security & Firewall Rules Built In

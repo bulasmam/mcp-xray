@@ -18,9 +18,9 @@ Options:
   -h, --help      Show this help message
 
 Examples:
-  mcp-xray -- npx -y @modelcontextprotocol/server-github
-  mcp-xray --log trace.jsonl -- uvx mcp-server-postgres postgresql://...
-  mcp-xray demo
+  npx -y @posewalker/mcp-xray -- npx -y @modelcontextprotocol/server-github
+  npx -y @posewalker/mcp-xray --log trace.jsonl -- uvx mcp-server-postgres postgresql://...
+  npx -y @posewalker/mcp-xray demo
 `
 
 async function main() {
