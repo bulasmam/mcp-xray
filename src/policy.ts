@@ -68,7 +68,8 @@ function maskPreview(val: string): string {
 export function redactSecretsInValue(
   value: unknown,
   path = '$',
-  customPatterns: SecretPattern[] = []
+  customPatterns: SecretPattern[] = [],
+  shouldSkipPath?: (path: string, key?: string) => boolean
 ): { value: unknown; matches: SecretMatch[] } {
   const matches: SecretMatch[] = []
   const patterns = [...customPatterns, ...SECRET_PATTERNS]
@@ -109,7 +110,8 @@ export function redactSecretsInValue(
     if (node && typeof node === 'object') {
       const out: Record<string, unknown> = {}
       for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-        out[k] = walk(v, `${curPath}.${k}`)
+        const childPath = `${curPath}.${k}`
+        out[k] = shouldSkipPath?.(childPath, k) ? v : walk(v, childPath)
       }
       return out
     }

@@ -236,7 +236,18 @@ export function attachProxyStreams(
       let rules: string[] = []
       let redactedNow = 0
       if (opts.redact) {
-        const { value, matches } = redactSecretsInValue(msg, '$', opts.policy?.customRedactionPatterns)
+        const protocolToolNamePath = /^\$\.result\.tools\[\d+\]\.name$/
+        const shouldSkipProtocolPath = (path: string) =>
+          path === '$.jsonrpc' ||
+          path === '$.id' ||
+          path === '$.method' ||
+          (reqInfo?.method === 'tools/list' && protocolToolNamePath.test(path))
+        const { value, matches } = redactSecretsInValue(
+          msg,
+          '$',
+          opts.policy?.customRedactionPatterns,
+          shouldSkipProtocolPath
+        )
         if (matches.length > 0) {
           redactedNow = matches.length
           rules = [...new Set(matches.map((m) => m.rule))]

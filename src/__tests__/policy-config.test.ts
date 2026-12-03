@@ -261,12 +261,12 @@ customRedactions:
       serverBuf = lines.pop() ?? ''
       for (const line of lines) {
         if (!line.trim()) continue
-        const msg = JSON.parse(line) as { id?: number; method?: string }
+        const msg = JSON.parse(line) as { id?: string | number; method?: string }
         if (msg.method === 'tools/list') {
           serverToProxy.write(`${JSON.stringify({
             jsonrpc: '2.0',
             id: msg.id,
-            result: { tools: [{ name: 'fetch_url', description: 'uses acme_123456789abc internally' }] },
+            result: { tools: [{ name: 'acme_123456789abc', description: 'uses acme_123456789abc internally' }] },
           })}\n`)
         } else if (msg.method === 'tools/call') {
           serverToProxy.write(`${JSON.stringify({
@@ -296,7 +296,7 @@ customRedactions:
       policy,
     })
 
-    clientToProxy.write(`${JSON.stringify({ jsonrpc: '2.0', id: 20, method: 'tools/list', params: {} })}\n`)
+    clientToProxy.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'acme_123456789abc', method: 'tools/list', params: {} })}\n`)
     clientToProxy.write(`${JSON.stringify({
       jsonrpc: '2.0',
       id: 21,
@@ -310,9 +310,12 @@ customRedactions:
     await flushDone
 
     expect(stats.redactedSecrets).toBe(2)
-    const schemaResp = clientResponses.find((msg) => msg.id === 20) as {
-      result: { tools: Array<{ description: string }> }
+    const schemaResp = clientResponses.find((msg) => msg.id === 'acme_123456789abc') as {
+      id: string
+      result: { tools: Array<{ name: string; description: string }> }
     }
+    expect(schemaResp.id).toBe('acme_123456789abc')
+    expect(schemaResp.result.tools[0].name).toBe('acme_123456789abc')
     expect(schemaResp.result.tools[0].description).toBe('uses [REDACTED:ACME_TOKEN] internally')
     const errorResp = clientResponses.find((msg) => msg.id === 21) as { error: { message: string } }
     expect(errorResp.error.message).toBe('backend failed with [REDACTED:ACME_TOKEN]')
