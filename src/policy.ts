@@ -218,11 +218,16 @@ const COMMON_FILE_EXTENSIONS = new Set([
   'svg', 'tar', 'tgz', 'toml', 'ts', 'tsx', 'txt', 'xml', 'xz', 'yaml', 'yml', 'zip',
 ])
 
-function hostFromUrl(rawUrl: string): string | undefined {
+function hostsFromUrl(rawUrl: string): string[] {
   try {
-    return normalizeHostname(new URL(rawUrl).hostname)
+    const hostname = new URL(rawUrl).hostname
+    if (!hostname) return []
+    return hostname
+      .split(',')
+      .map((host) => normalizeHostname(host))
+      .filter((host) => host.length > 0)
   } catch {
-    return undefined
+    return []
   }
 }
 
@@ -242,8 +247,9 @@ function hostFromBareToken(token: string): string | undefined {
 function extractHostsFromString(text: string, out: Set<string>) {
   const fullUrlRe = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi
   for (const match of text.matchAll(fullUrlRe)) {
-    const host = hostFromUrl(match[0])
-    if (host) out.add(host)
+    for (const host of hostsFromUrl(match[0])) {
+      out.add(host)
+    }
   }
 
   const wholeStringHost = hostFromBareToken(text)

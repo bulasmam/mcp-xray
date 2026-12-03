@@ -160,6 +160,27 @@ describe('workspace policy enforcement', () => {
       evaluateToolCallPolicy('fetch_url', { url: 'ftp://evil.example.net/pub' }, true, policy).rule
     ).toBe('policy-domain-allowlist')
   })
+
+  it('checks comma-separated PostgreSQL failover hosts individually', () => {
+    expect(
+      extractDomainsFromValue({ url: 'postgresql://u:p@host1.example.com,host2.example.com/app' })
+    ).toEqual(['host1.example.com', 'host2.example.com'])
+
+    const failoverPolicy: RuntimePolicy = {
+      allowTools: [],
+      denyTools: [],
+      domainAllowlist: ['host1.example.com', 'host2.example.com'],
+      customRedactionPatterns: [],
+    }
+    expect(
+      evaluateToolCallPolicy(
+        'query_sql',
+        { url: 'postgresql://u:p@host1.example.com,host2.example.com/app' },
+        true,
+        failoverPolicy
+      ).blocked
+    ).toBe(false)
+  })
 })
 
 describe('workspace policy end-to-end proxy wiring', () => {
