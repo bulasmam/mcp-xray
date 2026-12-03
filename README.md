@@ -74,6 +74,43 @@ npx -y @posewalker/mcp-xray audit /tmp/pg-mcp.jsonl
 - **Destructive Action Firewall (`-32001` JSON-RPC Error):** Blocks downstream execution of `rm -rf` on system/home paths, `curl | sh`, `mkfs` / `dd if=`, fork bombs, `DROP TABLE` / `DROP DATABASE` / `TRUNCATE TABLE`, and direct reads of `~/.ssh/id_rsa`, `~/.ssh/id_ed25519`, `.aws/credentials`, `/etc/shadow`, and `.env.production`.
 - **Context Tax Accounting:** Measures exact `tools/list` schema token overhead sent on every agent turn.
 
+## Workspace Policy Files (`--policy .mcp-xray.yaml`)
+
+Add a zero-dependency YAML policy when a repo needs stricter tool, network, or secret rules than the built-in firewall defaults:
+
+```yaml
+# .mcp-xray.yaml
+allowTools:
+  - read_*
+  - search_*
+  - fetch_url
+denyTools:
+  - admin_*
+  - "*_production"
+
+domainAllowlist:
+  - github.com          # also covers api.github.com / raw.githubusercontent.com
+  - "*.example.com"
+
+customRedactions:
+  - name: Acme Internal Token
+    tag: ACME_TOKEN
+    regex: 'acme_[A-Za-z0-9]{12,}'
+```
+
+Run it in front of any stdio MCP server:
+
+```bash
+npx -y @posewalker/mcp-xray --policy .mcp-xray.yaml -- npx -y @modelcontextprotocol/server-filesystem ./repo
+```
+
+Policy semantics:
+
+- `allowTools` / `denyTools` are case-insensitive glob patterns (`*`, `?`); deny rules win first. If `allowTools` is non-empty, every tool not matched is blocked with JSON-RPC `-32001` before it reaches the downstream MCP process.
+- `domainAllowlist` scans outbound tool arguments for full URLs and bare domains. Entries match the exact domain and subdomains; use `*.` or `*` for broader globs. Source filenames such as `src/index.ts` are ignored by the domain extractor.
+- `customRedactions[].regex` is a JavaScript regex applied in both traffic directions. Each full match becomes `[REDACTED:<TAG>]`; optional `flags` are supported (`g` is always added).
+- JSON policy files with the same shape are also accepted (for example `--policy mcp-xray-policy.json`).
+
 ## Flags
 
 | Flag | Default | Description |
@@ -81,6 +118,7 @@ npx -y @posewalker/mcp-xray audit /tmp/pg-mcp.jsonl
 | `--no-redact` | `false` | Disable automatic secret scrubbing |
 | `--no-block` | `false` | Disable destructive command blocking |
 | `--log <file>` | `off` | Append JSONL audit events to file |
+| `--policy <file>` | `off` | Load workspace tool/domain/custom-secret policy |
 | `--quiet` | `false` | Silence stderr terminal trace |
 
 ## Companion Browser UI
