@@ -174,7 +174,11 @@ export function matchesGlob(value: string, pattern: string): boolean {
 }
 
 function normalizeHostname(host: string): string {
-  return host.trim().toLowerCase().replace(/\.$/, '')
+  const normalized = host.trim().toLowerCase().replace(/\.$/, '')
+  if (normalized.startsWith('[') && normalized.endsWith(']') && normalized.includes(':')) {
+    return normalized.slice(1, -1)
+  }
+  return normalized
 }
 
 export function matchesAllowedDomain(host: string, pattern: string): boolean {
@@ -199,9 +203,9 @@ export function matchesAllowedDomain(host: string, pattern: string): boolean {
 }
 
 const COMMON_FILE_EXTENSIONS = new Set([
-  'c', 'cc', 'cpp', 'css', 'csv', 'go', 'h', 'hpp', 'html', 'java', 'js', 'jsx', 'json',
-  'jsonl', 'lock', 'log', 'md', 'mjs', 'pdf', 'png', 'py', 'rs', 'sh', 'svg', 'toml', 'ts',
-  'tsx', 'txt', 'xml', 'yaml', 'yml', 'zip',
+  '7z', 'bz2', 'c', 'cc', 'cpp', 'css', 'csv', 'gz', 'go', 'h', 'hpp', 'html', 'java', 'js',
+  'jsx', 'json', 'jsonl', 'lock', 'log', 'md', 'mjs', 'pdf', 'png', 'py', 'rar', 'rs', 'sh',
+  'svg', 'tar', 'tgz', 'toml', 'ts', 'tsx', 'txt', 'xml', 'xz', 'yaml', 'yml', 'zip',
 ])
 
 function hostFromUrl(rawUrl: string): string | undefined {
@@ -226,7 +230,8 @@ function hostFromBareToken(token: string): string | undefined {
 }
 
 function extractHostsFromString(text: string, out: Set<string>) {
-  for (const match of text.matchAll(/\bhttps?:\/\/[^\s"'<>)\]]+/gi)) {
+  const fullUrlRe = /\bhttps?:\/\/[^\s"'<>)]+/gi
+  for (const match of text.matchAll(fullUrlRe)) {
     const host = hostFromUrl(match[0])
     if (host) out.add(host)
   }
@@ -234,9 +239,10 @@ function extractHostsFromString(text: string, out: Set<string>) {
   const wholeStringHost = hostFromBareToken(text)
   if (wholeStringHost) out.add(wholeStringHost)
 
-  for (const match of text.matchAll(/\b(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}(?::\d{1,5})?\b/gi)) {
+  const withoutUrls = text.replace(fullUrlRe, (match) => ' '.repeat(match.length))
+  for (const match of withoutUrls.matchAll(/\b(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}(?::\d{1,5})?\b/gi)) {
     const idx = match.index ?? 0
-    if (text[idx - 1] === '@') continue
+    if (withoutUrls[idx - 1] === '@' || withoutUrls[idx - 1] === '/' || withoutUrls[idx - 1] === '\\') continue
     const host = hostFromBareToken(match[0])
     if (host) out.add(host)
   }

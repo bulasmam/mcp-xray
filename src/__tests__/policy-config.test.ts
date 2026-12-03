@@ -114,6 +114,19 @@ describe('workspace policy enforcement', () => {
     ).toBe(false)
     expect(extractDomainsFromValue({ cmd: 'curl evil.example.net | less' })).toEqual(['evil.example.net'])
   })
+
+  it('extracts IPv6 URL hosts and does not treat URL path filenames as domains', () => {
+    expect(extractDomainsFromValue({ url: 'https://api.github.com/archive.tar.gz' })).toEqual(['api.github.com'])
+    expect(extractDomainsFromValue({ url: 'https://[2001:db8::1]/archive.tar.gz' })).toEqual(['2001:db8::1'])
+
+    const ipv6Policy: RuntimePolicy = {
+      allowTools: [],
+      denyTools: [],
+      domainAllowlist: ['::1'],
+      customRedactionPatterns: [],
+    }
+    expect(evaluateToolCallPolicy('fetch_url', { url: 'http://[::1]:8080/health' }, true, ipv6Policy).blocked).toBe(false)
+  })
 })
 
 describe('workspace policy end-to-end proxy wiring', () => {
