@@ -161,6 +161,17 @@ describe('workspace policy enforcement', () => {
     ).toBe('policy-domain-allowlist')
   })
 
+  it('does not treat relative SQLite database files as network hosts', () => {
+    expect(extractDomainsFromValue({ url: 'sqlite:./data/app.db' })).toEqual([])
+    const sqlitePolicy: RuntimePolicy = {
+      allowTools: [],
+      denyTools: [],
+      domainAllowlist: ['github.com'],
+      customRedactionPatterns: [],
+    }
+    expect(evaluateToolCallPolicy('query_sql', { url: 'sqlite:./data/app.db' }, true, sqlitePolicy).blocked).toBe(false)
+  })
+
   it('checks comma-separated PostgreSQL failover hosts individually', () => {
     expect(
       extractDomainsFromValue({ url: 'postgresql://u:p@host1.example.com,host2.example.com/app' })

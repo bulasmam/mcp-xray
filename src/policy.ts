@@ -213,9 +213,9 @@ export function matchesAllowedDomain(host: string, pattern: string): boolean {
 }
 
 const COMMON_FILE_EXTENSIONS = new Set([
-  '7z', 'bz2', 'c', 'cc', 'cpp', 'css', 'csv', 'gz', 'go', 'h', 'hpp', 'html', 'java', 'js',
+  '7z', 'bz2', 'c', 'cc', 'cpp', 'css', 'csv', 'db', 'gz', 'go', 'h', 'hpp', 'html', 'java', 'js',
   'jsx', 'json', 'jsonl', 'lock', 'log', 'md', 'mjs', 'pdf', 'png', 'py', 'rar', 'rs', 'sh',
-  'svg', 'tar', 'tgz', 'toml', 'ts', 'tsx', 'txt', 'xml', 'xz', 'yaml', 'yml', 'zip',
+  'sqlite', 'sqlite3', 'svg', 'tar', 'tgz', 'toml', 'ts', 'tsx', 'txt', 'xml', 'xz', 'yaml', 'yml', 'zip',
 ])
 
 function hostsFromUrl(rawUrl: string): string[] {
