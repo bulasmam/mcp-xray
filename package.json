@@ -1,0 +1,43 @@
+{
+  "name": "mcp-xray",
+  "version": "0.1.0",
+  "description": "Live stdio JSON-RPC firewall, secret leak redactor, and schema token profiler for MCP servers (Claude Code, Cursor, Codex, Hermes). Zero runtime dependencies.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bulasmam/mcp-xray.git"
+  },
+  "homepage": "https://devpose.net/mcp-converter",
+  "bin": {
+    "mcp-xray": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "security",
+    "firewall",
+    "claude-code",
+    "cursor",
+    "ai-agents",
+    "secret-scanner"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "demo": "node dist/cli.js demo"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.2"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

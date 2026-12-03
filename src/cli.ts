@@ -1,0 +1,86 @@
+#!/usr/bin/env node
+import fs from 'node:fs'
+import { runDemo } from './demo.js'
+import { runStdioProxy, summarizeAuditLog } from './proxy.js'
+
+const HELP = `mcp-xray — Live stdio JSON-RPC firewall & secret redactor for MCP servers
+
+Usage:
+  mcp-xray [options] -- <mcp-command> [args...]
+  mcp-xray demo
+  mcp-xray audit <trace.jsonl>
+
+Options:
+  --no-redact     Disable automatic API key / URI credential redaction
+  --no-block      Disable blocking destructive shell / SQL / SSH tool calls
+  --log <file>    Append JSONL audit events to <file>
+  --quiet         Suppress live terminal trace output on stderr
+  -h, --help      Show this help message
+
+Examples:
+  mcp-xray -- npx -y @modelcontextprotocol/server-github
+  mcp-xray --log trace.jsonl -- uvx mcp-server-postgres postgresql://...
+  mcp-xray demo
+`
+
+async function main() {
+  const argv = process.argv.slice(2)
+  if (argv.length === 0 || argv.includes('-h') || argv.includes('--help')) {
+    process.stdout.write(HELP)
+    return
+  }
+
+  if (argv[0] === 'demo') {
+    await runDemo()
+    return
+  }
+
+  if (argv[0] === 'audit') {
+    const file = argv[1]
+    if (!file || !fs.existsSync(file)) {
+      process.stderr.write(`Usage: mcp-xray audit <existing-trace.jsonl>\n`)
+      process.exit(1)
+    }
+    const summary = summarizeAuditLog(fs.readFileSync(file, 'utf8'))
+    process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`)
+    return
+  }
+
+  let redact = true
+  let blockDestructive = true
+  let quiet = false
+  let logFile: string | undefined
+
+  const sepIdx = argv.indexOf('--')
+  const flagSlice = sepIdx >= 0 ? argv.slice(0, sepIdx) : argv
+  const cmdSlice = sepIdx >= 0 ? argv.slice(sepIdx + 1) : []
+
+  for (let i = 0; i < flagSlice.length; i++) {
+    const f = flagSlice[i]
+    if (f === '--no-redact') redact = false
+    else if (f === '--no-block') blockDestructive = false
+    else if (f === '--quiet') quiet = true
+    else if (f === '--log' && flagSlice[i + 1]) {
+      logFile = flagSlice[++i]
+    } else if (sepIdx < 0 && !f.startsWith('-')) {
+      cmdSlice.push(...flagSlice.slice(i))
+      break
+    }
+  }
+
+  if (cmdSlice.length === 0) {
+    process.stderr.write('[mcp-xray] Missing target MCP server command. Run `mcp-xray --help`.\n')
+    process.exit(1)
+  }
+
+  const [cmd, ...args] = cmdSlice
+  const code = await runStdioProxy(cmd, args, {
+    redact,
+    blockDestructive,
+    quiet,
+    logFile,
+  })
+  process.exit(code)
+}
+
+void main()
