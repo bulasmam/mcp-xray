@@ -174,9 +174,17 @@ export function matchesGlob(value: string, pattern: string): boolean {
 }
 
 function normalizeHostname(host: string): string {
-  const normalized = host.trim().toLowerCase().replace(/\.$/, '')
+  let normalized = host.trim().toLowerCase().replace(/\.$/, '')
   if (normalized.startsWith('[') && normalized.endsWith(']') && normalized.includes(':')) {
-    return normalized.slice(1, -1)
+    normalized = normalized.slice(1, -1)
+  }
+  if (normalized.includes(':')) {
+    try {
+      const canonical = new URL(`http://[${normalized}]`).hostname
+      return canonical.startsWith('[') && canonical.endsWith(']') ? canonical.slice(1, -1) : canonical
+    } catch {
+      return normalized
+    }
   }
   return normalized
 }

@@ -143,7 +143,7 @@ describe('workspace policy enforcement', () => {
     const ipv6Policy: RuntimePolicy = {
       allowTools: [],
       denyTools: [],
-      domainAllowlist: ['::1'],
+      domainAllowlist: ['0:0:0:0:0:0:0:1'],
       customRedactionPatterns: [],
     }
     expect(evaluateToolCallPolicy('fetch_url', { url: 'http://[::1]:8080/health' }, true, ipv6Policy).blocked).toBe(false)
