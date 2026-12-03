@@ -246,41 +246,51 @@ function hostFromBareToken(token: string): string | undefined {
 
 function extractHostsFromString(text: string, out: Set<string>) {
   const fullUrlRe = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi
-  const localFileUrlRe = /\b(?:file|sqlite|sqlite3):(?:\.\.?\/|\/)[^\s"'<>)]+/gi
-  const scanText = text.replace(localFileUrlRe, (match) => ' '.repeat(match.length))
-  for (const match of scanText.matchAll(fullUrlRe)) {
+  for (const match of text.matchAll(fullUrlRe)) {
     for (const host of hostsFromUrl(match[0])) {
       out.add(host)
     }
   }
 
+  const withoutUrls = text.replace(fullUrlRe, (match) => ' '.repeat(match.length))
+  const localFileUrlRe = /\b(?:file|sqlite|sqlite3):(?!\/\/)[^\s"'<>)]+/gi
+  const scanText = withoutUrls.replace(localFileUrlRe, (match) => ' '.repeat(match.length))
+
   const wholeStringHost = hostFromBareToken(scanText)
   if (wholeStringHost) out.add(wholeStringHost)
-
-  const withoutUrls = scanText.replace(fullUrlRe, (match) => ' '.repeat(match.length))
-  for (const match of withoutUrls.matchAll(/\b(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}(?::\d{1,5})?\b/gi)) {
+  for (const match of scanText.matchAll(/\b(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}(?::\d{1,5})?\b/gi)) {
     const idx = match.index ?? 0
-    if (withoutUrls[idx - 1] === '@' || withoutUrls[idx - 1] === '/' || withoutUrls[idx - 1] === '\\') continue
+    if (scanText[idx - 1] === '@' || scanText[idx - 1] === '/' || scanText[idx - 1] === '\\') continue
     const host = hostFromBareToken(match[0])
     if (host) out.add(host)
   }
 }
 
+const LOCAL_FILE_ARGUMENT_KEYS = new Set(['path', 'filepath', 'file', 'filename', 'database', 'db', 'dbpath', 'sqlite', 'sqlitepath'])
+
+function isLocalFileArgument(key: string | undefined, value: string): boolean {
+  if (!key || !LOCAL_FILE_ARGUMENT_KEYS.has(key.toLowerCase())) return false
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return false
+  return value.startsWith('/') || value.startsWith('.') || value.startsWith('~') || /[\\/]/.test(value) || /\.(?:db|sqlite3?)$/i.test(value)
+}
+
 export function extractDomainsFromValue(value: unknown): string[] {
   const out = new Set<string>()
 
-  const walk = (node: unknown) => {
+  const walk = (node: unknown, key?: string) => {
     if (typeof node === 'string') {
-      extractHostsFromString(node, out)
+      if (!isLocalFileArgument(key, node)) {
+        extractHostsFromString(node, out)
+      }
       return
     }
     if (Array.isArray(node)) {
-      for (const item of node) walk(item)
+      for (const item of node) walk(item, key)
       return
     }
     if (node && typeof node === 'object') {
-      for (const child of Object.values(node as Record<string, unknown>)) {
-        walk(child)
+      for (const [childKey, child] of Object.entries(node as Record<string, unknown>)) {
+        walk(child, childKey)
       }
     }
   }

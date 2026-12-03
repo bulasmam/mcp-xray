@@ -170,6 +170,9 @@ describe('workspace policy enforcement', () => {
       customRedactionPatterns: [],
     }
     expect(evaluateToolCallPolicy('query_sql', { url: 'sqlite:./data/app.db' }, true, sqlitePolicy).blocked).toBe(false)
+    expect(extractDomainsFromValue({ path: 'app.db' })).toEqual([])
+    expect(extractDomainsFromValue({ url: 'file:app.db' })).toEqual([])
+    expect(extractDomainsFromValue({ url: 'file://evil.example.com/app.db' })).toEqual(['evil.example.com'])
     expect(extractDomainsFromValue({ host: 'evil.db' })).toEqual(['evil.db'])
     expect(evaluateToolCallPolicy('query_sql', { host: 'evil.db' }, true, sqlitePolicy).rule).toBe('policy-domain-allowlist')
   })
