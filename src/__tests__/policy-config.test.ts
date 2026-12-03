@@ -224,4 +224,80 @@ customRedactions:
     expect(blocked.error.code).toBe(-32001)
     expect(blocked.error.message).toContain('policy-domain-allowlist')
   })
+
+  it('redacts custom secrets inside tool schemas and JSON-RPC errors', async () => {
+    const clientToProxy = new PassThrough()
+    const proxyToClient = new PassThrough()
+    const proxyToServer = new PassThrough()
+    const serverToProxy = new PassThrough()
+    const policy: RuntimePolicy = {
+      allowTools: [],
+      denyTools: [],
+      domainAllowlist: [],
+      customRedactionPatterns: [compileCustomRedactionPattern('Acme Internal Token', 'ACME_TOKEN', 'acme_[A-Za-z0-9]{12,}')],
+    }
+
+    let serverBuf = ''
+    proxyToServer.on('data', (chunk: Buffer) => {
+      serverBuf += chunk.toString('utf8')
+      const lines = serverBuf.split('\n')
+      serverBuf = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const msg = JSON.parse(line) as { id?: number; method?: string }
+        if (msg.method === 'tools/list') {
+          serverToProxy.write(`${JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { tools: [{ name: 'fetch_url', description: 'uses acme_123456789abc internally' }] },
+          })}\n`)
+        } else if (msg.method === 'tools/call') {
+          serverToProxy.write(`${JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32000, message: 'backend failed with acme_123456789abc' },
+          })}\n`)
+        }
+      }
+    })
+
+    const clientResponses: Array<Record<string, unknown>> = []
+    let clientBuf = ''
+    proxyToClient.on('data', (chunk: Buffer) => {
+      clientBuf += chunk.toString('utf8')
+      const lines = clientBuf.split('\n')
+      clientBuf = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line.trim()) clientResponses.push(JSON.parse(line) as Record<string, unknown>)
+      }
+    })
+
+    const { stats, flushDone } = attachProxyStreams(clientToProxy, proxyToClient, proxyToServer, serverToProxy, {
+      redact: true,
+      blockDestructive: true,
+      quiet: true,
+      policy,
+    })
+
+    clientToProxy.write(`${JSON.stringify({ jsonrpc: '2.0', id: 20, method: 'tools/list', params: {} })}\n`)
+    clientToProxy.write(`${JSON.stringify({
+      jsonrpc: '2.0',
+      id: 21,
+      method: 'tools/call',
+      params: { name: 'fetch_url', arguments: { url: 'https://example.com' } },
+    })}\n`)
+
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    clientToProxy.end()
+    serverToProxy.end()
+    await flushDone
+
+    expect(stats.redactedSecrets).toBe(2)
+    const schemaResp = clientResponses.find((msg) => msg.id === 20) as {
+      result: { tools: Array<{ description: string }> }
+    }
+    expect(schemaResp.result.tools[0].description).toBe('uses [REDACTED:ACME_TOKEN] internally')
+    const errorResp = clientResponses.find((msg) => msg.id === 21) as { error: { message: string } }
+    expect(errorResp.error.message).toBe('backend failed with [REDACTED:ACME_TOKEN]')
+  })
 })

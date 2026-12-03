@@ -232,8 +232,21 @@ export function attachProxyStreams(
 
       const latencyMs = reqInfo ? Date.now() - reqInfo.startedAt : undefined
 
-      if (reqInfo?.method === 'tools/list' && msg.result && typeof msg.result === 'object') {
-        const resultObj = msg.result as { tools?: unknown[] }
+      let outMsg = msg
+      let rules: string[] = []
+      let redactedNow = 0
+      if (opts.redact) {
+        const { value, matches } = redactSecretsInValue(msg, '$', opts.policy?.customRedactionPatterns)
+        if (matches.length > 0) {
+          redactedNow = matches.length
+          rules = [...new Set(matches.map((m) => m.rule))]
+          stats.redactedSecrets += matches.length
+          outMsg = value as Record<string, unknown>
+        }
+      }
+
+      if (reqInfo?.method === 'tools/list' && outMsg.result && typeof outMsg.result === 'object') {
+        const resultObj = outMsg.result as { tools?: unknown[] }
         const tools = Array.isArray(resultObj.tools) ? resultObj.tools : []
         const schemaTok = estimateTokens(JSON.stringify(tools))
         stats.toolCount = tools.length
@@ -245,25 +258,13 @@ export function attachProxyStreams(
           ts: new Date().toISOString(),
           direction: 'server->client',
           method: 'tools/list',
-          status: 'response',
+          status: redactedNow > 0 ? 'redacted' : 'response',
           latencyMs,
           tokens: schemaTok,
+          redactedRules: rules.length > 0 ? rules : undefined,
         })
-        clientOut.write(`${JSON.stringify(msg)}\n`)
+        clientOut.write(`${JSON.stringify(outMsg)}\n`)
         return
-      }
-
-      let outMsg = msg
-      let rules: string[] = []
-      let redactedNow = 0
-      if (opts.redact && msg.result !== undefined) {
-        const { value, matches } = redactSecretsInValue(msg.result, 'result', opts.policy?.customRedactionPatterns)
-        if (matches.length > 0) {
-          redactedNow = matches.length
-          rules = [...new Set(matches.map((m) => m.rule))]
-          stats.redactedSecrets += matches.length
-          outMsg = { ...msg, result: value }
-        }
       }
 
       const respTok = estimateTokens(JSON.stringify(outMsg.result ?? outMsg.error ?? {}))
