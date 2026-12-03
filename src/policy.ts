@@ -220,7 +220,9 @@ const COMMON_FILE_EXTENSIONS = new Set([
 
 function hostsFromUrl(rawUrl: string): string[] {
   try {
-    const hostname = new URL(rawUrl).hostname
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === 'sqlite:' || parsed.protocol === 'sqlite3:') return []
+    const hostname = parsed.hostname
     if (!hostname) return []
     return hostname
       .split(',')
@@ -270,8 +272,9 @@ const LOCAL_FILE_ARGUMENT_KEYS = new Set(['path', 'filepath', 'file', 'filename'
 
 function isLocalFileArgument(key: string | undefined, value: string): boolean {
   if (!key || !LOCAL_FILE_ARGUMENT_KEYS.has(key.toLowerCase())) return false
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return false
-  return value.startsWith('/') || value.startsWith('.') || value.startsWith('~') || /[\\/]/.test(value) || /\.(?:db|sqlite3?)$/i.test(value)
+  const trimmed = value.trim()
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return false
+  return trimmed.startsWith('/') || trimmed.startsWith('.') || trimmed.startsWith('~') || /[\\/]/.test(trimmed) || /\.(?:db|sqlite3?)$/i.test(trimmed)
 }
 
 export function extractDomainsFromValue(value: unknown): string[] {
