@@ -67,8 +67,14 @@ async function main() {
     else if (f === '--quiet') quiet = true
     else if (f === '--log' && flagSlice[i + 1]) {
       logFile = flagSlice[++i]
-    } else if (f === '--policy' && flagSlice[i + 1]) {
-      policyFile = flagSlice[++i]
+    } else if (f === '--policy') {
+      const next = flagSlice[i + 1]
+      if (!next || next.startsWith('--')) {
+        process.stderr.write('[mcp-xray] Missing value for --policy. Refusing to start without workspace enforcement.\n')
+        process.exit(1)
+      }
+      policyFile = next
+      i++
     } else if (sepIdx < 0 && !f.startsWith('-')) {
       cmdSlice.push(...flagSlice.slice(i))
       break
