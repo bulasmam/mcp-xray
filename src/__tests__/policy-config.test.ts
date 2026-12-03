@@ -98,6 +98,11 @@ domains:
     expect(parsed).toEqual({ regex: 'acme\\' })
   })
 
+  it('strips comments after quote characters inside unquoted regex scalars', () => {
+    const parsed = parseYamlSubset(String.raw`regex: acme\"token # trailing comment`)
+    expect(parsed).toEqual({ regex: String.raw`acme\"token` })
+  })
+
   it('rejects invalid custom regexes with a clear error', () => {
     const file = writeTempPolicy(`
 customRedactions:

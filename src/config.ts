@@ -13,6 +13,13 @@ function isEscapedByBackslashes(line: string, index: number): boolean {
   return slashes % 2 === 1
 }
 
+function canOpenYamlQuote(line: string, index: number): boolean {
+  let j = index - 1
+  while (j >= 0 && (line[j] === ' ' || line[j] === '\t')) j--
+  if (j < 0) return true
+  return line[j] === ':' || line[j] === '-' || line[j] === '[' || line[j] === ','
+}
+
 function stripYamlComment(line: string): string {
   let inSingle = false
   let inDouble = false
@@ -36,8 +43,8 @@ function stripYamlComment(line: string): string {
       continue
     }
 
-    if (ch === "'") inSingle = true
-    else if (ch === '"') inDouble = true
+    if (ch === "'" && canOpenYamlQuote(line, i)) inSingle = true
+    else if (ch === '"' && canOpenYamlQuote(line, i)) inDouble = true
     else if (ch === '#' && (i === 0 || /\s/.test(prev))) {
       return line.slice(0, i)
     }
