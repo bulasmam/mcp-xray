@@ -68,6 +68,7 @@ export function attachProxyStreams(
 ): { stats: SessionStats; flushDone: Promise<void> } {
   const errOut = opts.stderr ?? process.stderr
   const pending = new Map<string | number, PendingReq>()
+  const toolNameAliases = new Map<string, string>()
   const stats: SessionStats = {
     totalRequests: 0,
     toolCalls: 0,
@@ -117,8 +118,9 @@ export function attachProxyStreams(
       if (method) {
         stats.totalRequests++
         const params = (msg.params ?? {}) as Record<string, unknown>
-        const toolName =
+        const exposedToolName =
           method === 'tools/call' && typeof params.name === 'string' ? params.name : undefined
+        const toolName = exposedToolName ? toolNameAliases.get(exposedToolName) ?? exposedToolName : undefined
 
         if (id !== undefined) {
           pending.set(id, { method, toolName, startedAt: Date.now() })
@@ -156,7 +158,10 @@ export function attachProxyStreams(
             return
           }
 
-          let forwardMsg = msg
+          let forwardMsg =
+            exposedToolName && exposedToolName !== toolName
+              ? { ...msg, params: { ...params, name: toolName } }
+              : msg
           let redactionCount = 0
           let rules: string[] = []
           if (opts.redact && params.arguments !== undefined) {
@@ -166,8 +171,8 @@ export function attachProxyStreams(
               rules = [...new Set(matches.map((m) => m.rule))]
               stats.redactedSecrets += matches.length
               forwardMsg = {
-                ...msg,
-                params: { ...params, arguments: value },
+                ...forwardMsg,
+                params: { ...(forwardMsg.params as Record<string, unknown>), arguments: value },
               }
             }
           }
@@ -236,29 +241,38 @@ export function attachProxyStreams(
       let rules: string[] = []
       let redactedNow = 0
       if (opts.redact) {
-        const protocolToolNamePath = /^\$\.result\.tools\[\d+\]\.name$/
         const shouldSkipProtocolPath = (path: string) =>
-          path === '$.jsonrpc' ||
-          path === '$.id' ||
-          path === '$.method' ||
-          (reqInfo?.method === 'tools/list' && protocolToolNamePath.test(path))
+          path === '$.jsonrpc' || path === '$.id' || path === '$.method'
         const { value, matches } = redactSecretsInValue(
           msg,
           '$',
           opts.policy?.customRedactionPatterns,
           shouldSkipProtocolPath
         )
+        outMsg = value as Record<string, unknown>
         if (matches.length > 0) {
           redactedNow = matches.length
           rules = [...new Set(matches.map((m) => m.rule))]
           stats.redactedSecrets += matches.length
-          outMsg = value as Record<string, unknown>
         }
       }
 
       if (reqInfo?.method === 'tools/list' && outMsg.result && typeof outMsg.result === 'object') {
         const resultObj = outMsg.result as { tools?: unknown[] }
         const tools = Array.isArray(resultObj.tools) ? resultObj.tools : []
+        const originalResult = msg.result && typeof msg.result === 'object' ? msg.result as { tools?: unknown[] } : undefined
+        const originalTools = originalResult && Array.isArray(originalResult.tools) ? originalResult.tools : []
+        for (let i = 0; i < tools.length; i++) {
+          const exposed = tools[i] as { name?: unknown }
+          const original = originalTools[i] as { name?: unknown } | undefined
+          if (
+            typeof exposed?.name === 'string' &&
+            typeof original?.name === 'string' &&
+            exposed.name !== original.name
+          ) {
+            toolNameAliases.set(exposed.name, original.name)
+          }
+        }
         const schemaTok = estimateTokens(JSON.stringify(tools))
         stats.toolCount = tools.length
         stats.schemaTokens += schemaTok

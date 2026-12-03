@@ -286,6 +286,7 @@ customRedactions:
       customRedactionPatterns: [compileCustomRedactionPattern('Acme Internal Token', 'ACME_TOKEN', 'acme_[A-Za-z0-9]{12,}')],
     }
 
+    const forwardedToolNames: string[] = []
     let serverBuf = ''
     proxyToServer.on('data', (chunk: Buffer) => {
       serverBuf += chunk.toString('utf8')
@@ -301,6 +302,7 @@ customRedactions:
             result: { tools: [{ name: 'acme_123456789abc', description: 'uses acme_123456789abc internally' }] },
           })}\n`)
         } else if (msg.method === 'tools/call') {
+          forwardedToolNames.push((msg as { params?: { name?: string } }).params?.name ?? '')
           serverToProxy.write(`${JSON.stringify({
             jsonrpc: '2.0',
             id: msg.id,
@@ -329,11 +331,12 @@ customRedactions:
     })
 
     clientToProxy.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'acme_123456789abc', method: 'tools/list', params: {} })}\n`)
+    await new Promise((resolve) => setTimeout(resolve, 30))
     clientToProxy.write(`${JSON.stringify({
       jsonrpc: '2.0',
       id: 21,
       method: 'tools/call',
-      params: { name: 'fetch_url', arguments: { url: 'https://example.com' } },
+      params: { name: '[REDACTED:ACME_TOKEN]', arguments: { url: 'https://example.com' } },
     })}\n`)
 
     await new Promise((resolve) => setTimeout(resolve, 80))
@@ -341,14 +344,15 @@ customRedactions:
     serverToProxy.end()
     await flushDone
 
-    expect(stats.redactedSecrets).toBe(2)
+    expect(stats.redactedSecrets).toBe(3)
     const schemaResp = clientResponses.find((msg) => msg.id === 'acme_123456789abc') as {
       id: string
       result: { tools: Array<{ name: string; description: string }> }
     }
     expect(schemaResp.id).toBe('acme_123456789abc')
-    expect(schemaResp.result.tools[0].name).toBe('acme_123456789abc')
+    expect(schemaResp.result.tools[0].name).toBe('[REDACTED:ACME_TOKEN]')
     expect(schemaResp.result.tools[0].description).toBe('uses [REDACTED:ACME_TOKEN] internally')
+    expect(forwardedToolNames).toEqual(['acme_123456789abc'])
     const errorResp = clientResponses.find((msg) => msg.id === 21) as { error: { message: string } }
     expect(errorResp.error.message).toBe('backend failed with [REDACTED:ACME_TOKEN]')
   })
