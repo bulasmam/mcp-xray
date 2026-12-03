@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import readline from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
-import { evaluateToolCallPolicy, estimateTokens, redactSecretsInValue } from './policy.js'
+import { evaluateToolCallPolicy, estimateTokens, redactSecretsInValue, type RuntimePolicy } from './policy.js'
 
 export interface ProxyOptions {
   redact: boolean
@@ -10,6 +10,7 @@ export interface ProxyOptions {
   quiet?: boolean
   logFile?: string
   stderr?: Writable
+  policy?: RuntimePolicy
 }
 
 export interface SessionStats {
@@ -91,7 +92,7 @@ export function attachProxyStreams(
   }
 
   log(
-    `${ANSI.green}[mcp-xray]${ANSI.reset} ${ANSI.dim}live stdio MITM attached (redact=${opts.redact}, blockDestructive=${opts.blockDestructive})${ANSI.reset}`
+    `${ANSI.green}[mcp-xray]${ANSI.reset} ${ANSI.dim}live stdio MITM attached (redact=${opts.redact}, blockDestructive=${opts.blockDestructive}, policy=${opts.policy?.source ?? 'off'})${ANSI.reset}`
   )
 
   const rlClient = readline.createInterface({ input: clientIn, crlfDelay: Infinity })
@@ -125,7 +126,7 @@ export function attachProxyStreams(
 
         if (method === 'tools/call' && toolName) {
           stats.toolCalls++
-          const decision = evaluateToolCallPolicy(toolName, params.arguments, opts.blockDestructive)
+          const decision = evaluateToolCallPolicy(toolName, params.arguments, opts.blockDestructive, opts.policy)
           if (decision.blocked) {
             stats.blockedCalls++
             log(
@@ -159,7 +160,7 @@ export function attachProxyStreams(
           let redactionCount = 0
           let rules: string[] = []
           if (opts.redact && params.arguments !== undefined) {
-            const { value, matches } = redactSecretsInValue(params.arguments, 'args')
+            const { value, matches } = redactSecretsInValue(params.arguments, 'args', opts.policy?.customRedactionPatterns)
             if (matches.length > 0) {
               redactionCount = matches.length
               rules = [...new Set(matches.map((m) => m.rule))]
@@ -256,7 +257,7 @@ export function attachProxyStreams(
       let rules: string[] = []
       let redactedNow = 0
       if (opts.redact && msg.result !== undefined) {
-        const { value, matches } = redactSecretsInValue(msg.result, 'result')
+        const { value, matches } = redactSecretsInValue(msg.result, 'result', opts.policy?.customRedactionPatterns)
         if (matches.length > 0) {
           redactedNow = matches.length
           rules = [...new Set(matches.map((m) => m.rule))]

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import fs from 'node:fs'
+import { loadPolicyFile } from './config.js'
 import { runDemo } from './demo.js'
 import { runStdioProxy, summarizeAuditLog } from './proxy.js'
+import type { RuntimePolicy } from './policy.js'
 
 const HELP = `mcp-xray — Live stdio JSON-RPC firewall & secret redactor for MCP servers
 
@@ -14,12 +16,14 @@ Options:
   --no-redact     Disable automatic API key / URI credential redaction
   --no-block      Disable blocking destructive shell / SQL / SSH tool calls
   --log <file>    Append JSONL audit events to <file>
+  --policy <file> Load workspace policy (.mcp-xray.yaml or JSON)
   --quiet         Suppress live terminal trace output on stderr
   -h, --help      Show this help message
 
 Examples:
   npx -y @posewalker/mcp-xray -- npx -y @modelcontextprotocol/server-github
   npx -y @posewalker/mcp-xray --log trace.jsonl -- uvx mcp-server-postgres postgresql://...
+  npx -y @posewalker/mcp-xray --policy .mcp-xray.yaml -- npx -y @modelcontextprotocol/server-github
   npx -y @posewalker/mcp-xray demo
 `
 
@@ -50,6 +54,7 @@ async function main() {
   let blockDestructive = true
   let quiet = false
   let logFile: string | undefined
+  let policyFile: string | undefined
 
   const sepIdx = argv.indexOf('--')
   const flagSlice = sepIdx >= 0 ? argv.slice(0, sepIdx) : argv
@@ -62,6 +67,8 @@ async function main() {
     else if (f === '--quiet') quiet = true
     else if (f === '--log' && flagSlice[i + 1]) {
       logFile = flagSlice[++i]
+    } else if (f === '--policy' && flagSlice[i + 1]) {
+      policyFile = flagSlice[++i]
     } else if (sepIdx < 0 && !f.startsWith('-')) {
       cmdSlice.push(...flagSlice.slice(i))
       break
@@ -73,12 +80,23 @@ async function main() {
     process.exit(1)
   }
 
+  let policy: RuntimePolicy | undefined
+  if (policyFile) {
+    try {
+      policy = loadPolicyFile(policyFile)
+    } catch (err) {
+      process.stderr.write(`[mcp-xray] ${(err as Error).message}\n`)
+      process.exit(1)
+    }
+  }
+
   const [cmd, ...args] = cmdSlice
   const code = await runStdioProxy(cmd, args, {
     redact,
     blockDestructive,
     quiet,
     logFile,
+    policy,
   })
   process.exit(code)
 }

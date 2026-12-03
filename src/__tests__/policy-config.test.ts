@@ -1,0 +1,198 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { PassThrough } from 'node:stream'
+import { afterEach, describe, expect, it } from 'vitest'
+import { loadPolicyFile, parseYamlSubset } from '../config.js'
+import {
+  evaluateToolCallPolicy,
+  extractDomainsFromValue,
+  redactSecretsInValue,
+  type RuntimePolicy,
+} from '../policy.js'
+import { attachProxyStreams } from '../proxy.js'
+
+const tempDirs: string[] = []
+
+function writeTempPolicy(contents: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-xray-policy-'))
+  tempDirs.push(dir)
+  const file = path.join(dir, '.mcp-xray.yaml')
+  fs.writeFileSync(file, contents, 'utf8')
+  return file
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop() ?? '', { recursive: true, force: true })
+  }
+})
+
+describe('workspace policy file loader', () => {
+  it('parses tool globs, domain allowlists, and custom redaction regexes from YAML', () => {
+    const file = writeTempPolicy(`
+# workspace MCP firewall policy
+allowTools:
+  - read_*
+  - search_*
+denyTools: [admin_*, "*_production"]
+domainAllowlist:
+  - github.com
+  - "*.example.com"
+customRedactions:
+  - name: Acme Internal Token
+    tag: ACME_TOKEN
+    regex: 'acme_[A-Za-z0-9]{12,}'
+`)
+
+    const policy = loadPolicyFile(file)
+    expect(policy.allowTools).toEqual(['read_*', 'search_*'])
+    expect(policy.denyTools).toEqual(['admin_*', '*_production'])
+    expect(policy.domainAllowlist).toEqual(['github.com', '*.example.com'])
+    expect(policy.customRedactionPatterns).toHaveLength(1)
+    expect(policy.customRedactionPatterns[0].tag).toBe('ACME_TOKEN')
+
+    const redacted = redactSecretsInValue(
+      { token: 'prefix acme_123456789abc suffix' },
+      '$',
+      policy.customRedactionPatterns
+    )
+    expect(redacted.matches).toHaveLength(1)
+    expect((redacted.value as { token: string }).token).toBe('prefix [REDACTED:ACME_TOKEN] suffix')
+  })
+
+  it('supports nested tools/domains mappings and JSON-compatible inline lists', () => {
+    const parsed = parseYamlSubset(`
+tools:
+  allow: [read_*]
+  deny:
+    - admin_*
+domains:
+  allow:
+    - api.github.com
+`)
+    expect(parsed).toEqual({
+      tools: { allow: ['read_*'], deny: ['admin_*'] },
+      domains: { allow: ['api.github.com'] },
+    })
+  })
+
+  it('rejects invalid custom regexes with a clear error', () => {
+    const file = writeTempPolicy(`
+customRedactions:
+  - name: Broken
+    tag: BROKEN
+    regex: '[unclosed'
+`)
+    expect(() => loadPolicyFile(file)).toThrow(/invalid policy file.*regex is invalid/i)
+  })
+})
+
+describe('workspace policy enforcement', () => {
+  const policy: RuntimePolicy = {
+    allowTools: ['read_*', 'fetch_*'],
+    denyTools: ['read_secret'],
+    domainAllowlist: ['github.com'],
+    customRedactionPatterns: [],
+  }
+
+  it('enforces allow and deny tool globs', () => {
+    expect(evaluateToolCallPolicy('read_file', {}, true, policy).blocked).toBe(false)
+    expect(evaluateToolCallPolicy('write_file', {}, true, policy).rule).toBe('policy-tool-allow')
+    expect(evaluateToolCallPolicy('read_secret', {}, true, policy).rule).toBe('policy-tool-deny')
+  })
+
+  it('blocks URLs and bare domains outside the allowlist without flagging source filenames', () => {
+    expect(
+      evaluateToolCallPolicy('fetch_url', { url: 'https://evil.example.net/pwn' }, true, policy).rule
+    ).toBe('policy-domain-allowlist')
+    expect(
+      evaluateToolCallPolicy('fetch_url', { url: 'https://api.github.com/repos' }, true, policy).blocked
+    ).toBe(false)
+    expect(
+      evaluateToolCallPolicy('read_file', { path: 'src/index.ts' }, true, policy).blocked
+    ).toBe(false)
+    expect(extractDomainsFromValue({ cmd: 'curl evil.example.net | less' })).toEqual(['evil.example.net'])
+  })
+})
+
+describe('workspace policy end-to-end proxy wiring', () => {
+  it('redacts custom secrets before forwarding and blocks disallowed domains', async () => {
+    const clientToProxy = new PassThrough()
+    const proxyToClient = new PassThrough()
+    const proxyToServer = new PassThrough()
+    const serverToProxy = new PassThrough()
+
+    const file = writeTempPolicy(`
+allowTools: [fetch_url]
+domainAllowlist: [github.com]
+customRedactions:
+  - name: Acme Internal Token
+    tag: ACME_TOKEN
+    regex: 'acme_[A-Za-z0-9]{12,}'
+`)
+    const policy = loadPolicyFile(file)
+
+    const forwarded: Array<Record<string, unknown>> = []
+    let serverBuf = ''
+    proxyToServer.on('data', (chunk: Buffer) => {
+      serverBuf += chunk.toString('utf8')
+      const lines = serverBuf.split('\n')
+      serverBuf = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const msg = JSON.parse(line) as Record<string, unknown>
+        forwarded.push(msg)
+        serverToProxy.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { ok: true } })}\n`)
+      }
+    })
+
+    const clientResponses: Array<Record<string, unknown>> = []
+    let clientBuf = ''
+    proxyToClient.on('data', (chunk: Buffer) => {
+      clientBuf += chunk.toString('utf8')
+      const lines = clientBuf.split('\n')
+      clientBuf = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line.trim()) clientResponses.push(JSON.parse(line) as Record<string, unknown>)
+      }
+    })
+
+    const { stats, flushDone } = attachProxyStreams(clientToProxy, proxyToClient, proxyToServer, serverToProxy, {
+      redact: true,
+      blockDestructive: true,
+      quiet: true,
+      policy,
+    })
+
+    clientToProxy.write(`${JSON.stringify({
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: {
+        name: 'fetch_url',
+        arguments: { url: 'https://api.github.com/repos', token: 'acme_123456789abc' },
+      },
+    })}\n`)
+    clientToProxy.write(`${JSON.stringify({
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'tools/call',
+      params: { name: 'fetch_url', arguments: { url: 'https://evil.example.net' } },
+    })}\n`)
+
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    clientToProxy.end()
+    serverToProxy.end()
+    await flushDone
+
+    expect(stats.redactedSecrets).toBe(1)
+    expect(stats.blockedCalls).toBe(1)
+    expect(forwarded).toHaveLength(1)
+    const forwardedParams = forwarded[0].params as { arguments: { token: string } }
+    expect(forwardedParams.arguments.token).toBe('[REDACTED:ACME_TOKEN]')
+    const blocked = clientResponses.find((msg) => msg.id === 11) as { error: { code: number; message: string } }
+    expect(blocked.error.code).toBe(-32001)
+    expect(blocked.error.message).toContain('policy-domain-allowlist')
+  })
+})

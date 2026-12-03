@@ -11,10 +11,18 @@ export interface BlockDecision {
   matched?: string
 }
 
-interface SecretPattern {
+export interface SecretPattern {
   rule: string
   tag: string
   regex: RegExp
+}
+
+export interface RuntimePolicy {
+  allowTools: string[]
+  denyTools: string[]
+  domainAllowlist: string[]
+  customRedactionPatterns: SecretPattern[]
+  source?: string
 }
 
 const SECRET_PATTERNS: SecretPattern[] = [
@@ -33,6 +41,20 @@ const SECRET_PATTERNS: SecretPattern[] = [
   { rule: 'DB / URI Password', tag: 'URI_PASSWORD', regex: /:\/\/([^:\s/@]+):([^@\s/]+)@/g },
 ]
 
+export function compileCustomRedactionPattern(
+  rule: string,
+  tag: string,
+  pattern: string,
+  flags = ''
+): SecretPattern {
+  const uniqueFlags = [...new Set(`${flags}g`.split(''))].join('')
+  return {
+    rule,
+    tag,
+    regex: new RegExp(pattern, uniqueFlags),
+  }
+}
+
 function maskPreview(val: string): string {
   if (val.length <= 10) return '***'
   return `${val.slice(0, 6)}...${val.slice(-4)}`
@@ -44,16 +66,18 @@ function maskPreview(val: string): string {
  */
 export function redactSecretsInValue(
   value: unknown,
-  path = '$'
+  path = '$',
+  customPatterns: SecretPattern[] = []
 ): { value: unknown; matches: SecretMatch[] } {
   const matches: SecretMatch[] = []
+  const patterns = [...customPatterns, ...SECRET_PATTERNS]
 
   const walk = (node: unknown, curPath: string): unknown => {
     if (typeof node === 'string') {
       if (node.includes('[REDACTED:')) return node
       let next = node
 
-      for (const pat of SECRET_PATTERNS) {
+      for (const pat of patterns) {
         pat.regex.lastIndex = 0
         if (pat.rule === 'DB / URI Password') {
           next = next.replace(pat.regex, (full, user: string, pass: string) => {
@@ -135,14 +159,161 @@ const DESTRUCTIVE_RULES: DestructiveRule[] = [
   },
 ]
 
+function escapeRegExpLiteral(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+export function matchesGlob(value: string, pattern: string): boolean {
+  let source = ''
+  for (const ch of pattern) {
+    if (ch === '*') source += '.*'
+    else if (ch === '?') source += '.'
+    else source += escapeRegExpLiteral(ch)
+  }
+  return new RegExp(`^${source}$`, 'i').test(value)
+}
+
+function normalizeHostname(host: string): string {
+  return host.trim().toLowerCase().replace(/\.$/, '')
+}
+
+export function matchesAllowedDomain(host: string, pattern: string): boolean {
+  const normalizedHost = normalizeHostname(host)
+  const normalizedPattern = normalizeHostname(pattern)
+  if (!normalizedHost || !normalizedPattern) return false
+  if (normalizedPattern === '*') return true
+
+  const withoutWildcard = normalizedPattern.startsWith('*.')
+    ? normalizedPattern.slice(2)
+    : normalizedPattern
+  if (
+    normalizedPattern.startsWith('*.') &&
+    (normalizedHost === withoutWildcard || normalizedHost.endsWith(`.${withoutWildcard}`))
+  ) {
+    return true
+  }
+  if (normalizedHost === withoutWildcard || normalizedHost.endsWith(`.${withoutWildcard}`)) {
+    return true
+  }
+  return matchesGlob(normalizedHost, normalizedPattern)
+}
+
+const COMMON_FILE_EXTENSIONS = new Set([
+  'c', 'cc', 'cpp', 'css', 'csv', 'go', 'h', 'hpp', 'html', 'java', 'js', 'jsx', 'json',
+  'jsonl', 'lock', 'log', 'md', 'mjs', 'pdf', 'png', 'py', 'rs', 'sh', 'svg', 'toml', 'ts',
+  'tsx', 'txt', 'xml', 'yaml', 'yml', 'zip',
+])
+
+function hostFromUrl(rawUrl: string): string | undefined {
+  try {
+    return normalizeHostname(new URL(rawUrl).hostname)
+  } catch {
+    return undefined
+  }
+}
+
+function hostFromBareToken(token: string): string | undefined {
+  let clean = token.trim().replace(/^[\s"'`(]+|[\s"'`),;]+$/, '')
+  if (!clean) return undefined
+  clean = clean.replace(/^https?:\/\//i, '')
+  const hostPort = clean.split(/[/?#]/)[0].split('@').pop() ?? ''
+  const host = hostPort.includes(':') ? hostPort.slice(0, hostPort.lastIndexOf(':')) : hostPort
+  const normalized = normalizeHostname(host)
+  if (!/^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}$/i.test(normalized)) return undefined
+  const tld = normalized.split('.').pop() ?? ''
+  if (COMMON_FILE_EXTENSIONS.has(tld)) return undefined
+  return normalized
+}
+
+function extractHostsFromString(text: string, out: Set<string>) {
+  for (const match of text.matchAll(/\bhttps?:\/\/[^\s"'<>)\]]+/gi)) {
+    const host = hostFromUrl(match[0])
+    if (host) out.add(host)
+  }
+
+  const wholeStringHost = hostFromBareToken(text)
+  if (wholeStringHost) out.add(wholeStringHost)
+
+  for (const match of text.matchAll(/\b(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}(?::\d{1,5})?\b/gi)) {
+    const idx = match.index ?? 0
+    if (text[idx - 1] === '@') continue
+    const host = hostFromBareToken(match[0])
+    if (host) out.add(host)
+  }
+}
+
+export function extractDomainsFromValue(value: unknown): string[] {
+  const out = new Set<string>()
+
+  const walk = (node: unknown) => {
+    if (typeof node === 'string') {
+      extractHostsFromString(node, out)
+      return
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item)
+      return
+    }
+    if (node && typeof node === 'object') {
+      for (const child of Object.values(node as Record<string, unknown>)) {
+        walk(child)
+      }
+    }
+  }
+
+  walk(value)
+  return [...out]
+}
+
 /**
- * Evaluates an outgoing `tools/call` invocation against destructive shell/SQL/credential rules.
+ * Evaluates an outgoing `tools/call` invocation against optional workspace policy,
+ * domain allowlists, and destructive shell/SQL/credential rules.
  */
 export function evaluateToolCallPolicy(
   toolName: string,
   args: unknown,
-  blockDestructive: boolean
+  blockDestructive: boolean,
+  policy?: RuntimePolicy
 ): BlockDecision {
+  if (policy) {
+    const deniedBy = policy.denyTools.find((pattern) => matchesGlob(toolName, pattern))
+    if (deniedBy) {
+      return {
+        blocked: true,
+        rule: 'policy-tool-deny',
+        reason: `Tool matches denyTools pattern "${deniedBy}"`,
+        matched: toolName,
+      }
+    }
+
+    if (
+      policy.allowTools.length > 0 &&
+      !policy.allowTools.some((pattern) => matchesGlob(toolName, pattern))
+    ) {
+      return {
+        blocked: true,
+        rule: 'policy-tool-allow',
+        reason: 'Tool is not covered by any allowTools glob',
+        matched: toolName,
+      }
+    }
+
+    if (policy.domainAllowlist.length > 0) {
+      const domains = extractDomainsFromValue(args)
+      const disallowed = domains.find(
+        (host) => !policy.domainAllowlist.some((pattern) => matchesAllowedDomain(host, pattern))
+      )
+      if (disallowed) {
+        return {
+          blocked: true,
+          rule: 'policy-domain-allowlist',
+          reason: 'URL/domain is not covered by domainAllowlist',
+          matched: disallowed,
+        }
+      }
+    }
+  }
+
   if (!blockDestructive) return { blocked: false }
   const haystack = `${toolName}\n${typeof args === 'string' ? args : JSON.stringify(args ?? {})}`
 
