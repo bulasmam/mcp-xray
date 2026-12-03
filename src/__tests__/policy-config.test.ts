@@ -61,6 +61,14 @@ customRedactions:
     expect((redacted.value as { token: string }).token).toBe('prefix [REDACTED:ACME_TOKEN] suffix')
   })
 
+  it('continues scanning a string that already contains a redaction marker', () => {
+    const redacted = redactSecretsInValue({
+      text: '[REDACTED:OLD_TOKEN] plus ghp_AnotherLiveToken1234567890',
+    })
+    expect(redacted.matches).toHaveLength(1)
+    expect((redacted.value as { text: string }).text).toBe('[REDACTED:OLD_TOKEN] plus [REDACTED:GITHUB_TOKEN]')
+  })
+
   it('supports nested tools/domains mappings and JSON-compatible inline lists', () => {
     const parsed = parseYamlSubset(`
 tools:

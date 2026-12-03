@@ -74,7 +74,6 @@ export function redactSecretsInValue(
 
   const walk = (node: unknown, curPath: string): unknown => {
     if (typeof node === 'string') {
-      if (node.includes('[REDACTED:')) return node
       let next = node
 
       for (const pat of patterns) {
