@@ -170,6 +170,8 @@ describe('workspace policy enforcement', () => {
       customRedactionPatterns: [],
     }
     expect(evaluateToolCallPolicy('query_sql', { url: 'sqlite:./data/app.db' }, true, sqlitePolicy).blocked).toBe(false)
+    expect(extractDomainsFromValue({ host: 'evil.db' })).toEqual(['evil.db'])
+    expect(evaluateToolCallPolicy('query_sql', { host: 'evil.db' }, true, sqlitePolicy).rule).toBe('policy-domain-allowlist')
   })
 
   it('checks comma-separated PostgreSQL failover hosts individually', () => {

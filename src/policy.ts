@@ -213,9 +213,9 @@ export function matchesAllowedDomain(host: string, pattern: string): boolean {
 }
 
 const COMMON_FILE_EXTENSIONS = new Set([
-  '7z', 'bz2', 'c', 'cc', 'cpp', 'css', 'csv', 'db', 'gz', 'go', 'h', 'hpp', 'html', 'java', 'js',
+  '7z', 'bz2', 'c', 'cc', 'cpp', 'css', 'csv', 'gz', 'go', 'h', 'hpp', 'html', 'java', 'js',
   'jsx', 'json', 'jsonl', 'lock', 'log', 'md', 'mjs', 'pdf', 'png', 'py', 'rar', 'rs', 'sh',
-  'sqlite', 'sqlite3', 'svg', 'tar', 'tgz', 'toml', 'ts', 'tsx', 'txt', 'xml', 'xz', 'yaml', 'yml', 'zip',
+  'svg', 'tar', 'tgz', 'toml', 'ts', 'tsx', 'txt', 'xml', 'xz', 'yaml', 'yml', 'zip',
 ])
 
 function hostsFromUrl(rawUrl: string): string[] {
@@ -246,16 +246,18 @@ function hostFromBareToken(token: string): string | undefined {
 
 function extractHostsFromString(text: string, out: Set<string>) {
   const fullUrlRe = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi
-  for (const match of text.matchAll(fullUrlRe)) {
+  const localFileUrlRe = /\b(?:file|sqlite|sqlite3):(?:\.\.?\/|\/)[^\s"'<>)]+/gi
+  const scanText = text.replace(localFileUrlRe, (match) => ' '.repeat(match.length))
+  for (const match of scanText.matchAll(fullUrlRe)) {
     for (const host of hostsFromUrl(match[0])) {
       out.add(host)
     }
   }
 
-  const wholeStringHost = hostFromBareToken(text)
+  const wholeStringHost = hostFromBareToken(scanText)
   if (wholeStringHost) out.add(wholeStringHost)
 
-  const withoutUrls = text.replace(fullUrlRe, (match) => ' '.repeat(match.length))
+  const withoutUrls = scanText.replace(fullUrlRe, (match) => ' '.repeat(match.length))
   for (const match of withoutUrls.matchAll(/\b(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}(?::\d{1,5})?\b/gi)) {
     const idx = match.index ?? 0
     if (withoutUrls[idx - 1] === '@' || withoutUrls[idx - 1] === '/' || withoutUrls[idx - 1] === '\\') continue
