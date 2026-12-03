@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import readline from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
-import { evaluateToolCallPolicy, estimateTokens, redactSecretsInValue } from './policy.js'
+import { evaluateToolCallPolicy, estimateTokens, redactSecretsInValue, type RuntimePolicy } from './policy.js'
 
 export interface ProxyOptions {
   redact: boolean
@@ -10,6 +10,7 @@ export interface ProxyOptions {
   quiet?: boolean
   logFile?: string
   stderr?: Writable
+  policy?: RuntimePolicy
 }
 
 export interface SessionStats {
@@ -67,6 +68,8 @@ export function attachProxyStreams(
 ): { stats: SessionStats; flushDone: Promise<void> } {
   const errOut = opts.stderr ?? process.stderr
   const pending = new Map<string | number, PendingReq>()
+  const toolNameAliases = new Map<string, string>()
+  const ambiguousToolAliases = new Set<string>()
   const stats: SessionStats = {
     totalRequests: 0,
     toolCalls: 0,
@@ -91,7 +94,7 @@ export function attachProxyStreams(
   }
 
   log(
-    `${ANSI.green}[mcp-xray]${ANSI.reset} ${ANSI.dim}live stdio MITM attached (redact=${opts.redact}, blockDestructive=${opts.blockDestructive})${ANSI.reset}`
+    `${ANSI.green}[mcp-xray]${ANSI.reset} ${ANSI.dim}live stdio MITM attached (redact=${opts.redact}, blockDestructive=${opts.blockDestructive}, policy=${opts.policy?.source ?? 'off'})${ANSI.reset}`
   )
 
   const rlClient = readline.createInterface({ input: clientIn, crlfDelay: Infinity })
@@ -116,8 +119,9 @@ export function attachProxyStreams(
       if (method) {
         stats.totalRequests++
         const params = (msg.params ?? {}) as Record<string, unknown>
-        const toolName =
+        const exposedToolName =
           method === 'tools/call' && typeof params.name === 'string' ? params.name : undefined
+        const toolName = exposedToolName ? toolNameAliases.get(exposedToolName) ?? exposedToolName : undefined
 
         if (id !== undefined) {
           pending.set(id, { method, toolName, startedAt: Date.now() })
@@ -125,7 +129,14 @@ export function attachProxyStreams(
 
         if (method === 'tools/call' && toolName) {
           stats.toolCalls++
-          const decision = evaluateToolCallPolicy(toolName, params.arguments, opts.blockDestructive)
+          const decision = exposedToolName && ambiguousToolAliases.has(exposedToolName)
+            ? {
+                blocked: true,
+                rule: 'ambiguous-redacted-tool-name',
+                reason: 'Redacted tool name is ambiguous across multiple advertised tools',
+                matched: exposedToolName,
+              }
+            : evaluateToolCallPolicy(toolName, params.arguments, opts.blockDestructive, opts.policy)
           if (decision.blocked) {
             stats.blockedCalls++
             log(
@@ -155,18 +166,21 @@ export function attachProxyStreams(
             return
           }
 
-          let forwardMsg = msg
+          let forwardMsg =
+            exposedToolName && exposedToolName !== toolName
+              ? { ...msg, params: { ...params, name: toolName } }
+              : msg
           let redactionCount = 0
           let rules: string[] = []
           if (opts.redact && params.arguments !== undefined) {
-            const { value, matches } = redactSecretsInValue(params.arguments, 'args')
+            const { value, matches } = redactSecretsInValue(params.arguments, 'args', opts.policy?.customRedactionPatterns)
             if (matches.length > 0) {
               redactionCount = matches.length
               rules = [...new Set(matches.map((m) => m.rule))]
               stats.redactedSecrets += matches.length
               forwardMsg = {
-                ...msg,
-                params: { ...params, arguments: value },
+                ...forwardMsg,
+                params: { ...(forwardMsg.params as Record<string, unknown>), arguments: value },
               }
             }
           }
@@ -231,9 +245,61 @@ export function attachProxyStreams(
 
       const latencyMs = reqInfo ? Date.now() - reqInfo.startedAt : undefined
 
-      if (reqInfo?.method === 'tools/list' && msg.result && typeof msg.result === 'object') {
-        const resultObj = msg.result as { tools?: unknown[] }
+      let outMsg = msg
+      let rules: string[] = []
+      let redactedNow = 0
+      if (opts.redact) {
+        const shouldSkipProtocolPath = (path: string) =>
+          path === '$.jsonrpc' || path === '$.id' || path === '$.method'
+        const { value, matches } = redactSecretsInValue(
+          msg,
+          '$',
+          opts.policy?.customRedactionPatterns,
+          shouldSkipProtocolPath
+        )
+        outMsg = value as Record<string, unknown>
+        if (matches.length > 0) {
+          redactedNow = matches.length
+          rules = [...new Set(matches.map((m) => m.rule))]
+          stats.redactedSecrets += matches.length
+        }
+      }
+
+      if (reqInfo?.method === 'tools/list' && outMsg.result && typeof outMsg.result === 'object') {
+        const resultObj = outMsg.result as { tools?: unknown[] }
         const tools = Array.isArray(resultObj.tools) ? resultObj.tools : []
+        const originalResult =
+          msg.result && typeof msg.result === 'object' ? (msg.result as { tools?: unknown[] }) : undefined
+        const originalTools = originalResult && Array.isArray(originalResult.tools) ? originalResult.tools : []
+        const listAliases = new Map<string, string>()
+        const listAmbiguous = new Set<string>()
+        const currentExposedNames = new Set<string>()
+        for (let i = 0; i < tools.length; i++) {
+          const exposed = tools[i] as { name?: unknown }
+          const original = originalTools[i] as { name?: unknown } | undefined
+          if (typeof exposed?.name !== 'string' || typeof original?.name !== 'string') continue
+          currentExposedNames.add(exposed.name)
+          if (exposed.name === original.name || listAmbiguous.has(exposed.name)) continue
+          const priorOriginal = listAliases.get(exposed.name)
+          if (priorOriginal !== undefined && priorOriginal !== original.name) {
+            listAliases.delete(exposed.name)
+            listAmbiguous.add(exposed.name)
+          } else {
+            listAliases.set(exposed.name, original.name)
+          }
+        }
+        for (const exposedName of currentExposedNames) {
+          ambiguousToolAliases.delete(exposedName)
+        }
+        for (const exposedName of listAmbiguous) {
+          toolNameAliases.delete(exposedName)
+          ambiguousToolAliases.add(exposedName)
+        }
+        for (const [exposedName, originalName] of listAliases) {
+          if (!ambiguousToolAliases.has(exposedName)) {
+            toolNameAliases.set(exposedName, originalName)
+          }
+        }
         const schemaTok = estimateTokens(JSON.stringify(tools))
         stats.toolCount = tools.length
         stats.schemaTokens += schemaTok
@@ -244,25 +310,13 @@ export function attachProxyStreams(
           ts: new Date().toISOString(),
           direction: 'server->client',
           method: 'tools/list',
-          status: 'response',
+          status: redactedNow > 0 ? 'redacted' : 'response',
           latencyMs,
           tokens: schemaTok,
+          redactedRules: rules.length > 0 ? rules : undefined,
         })
-        clientOut.write(`${JSON.stringify(msg)}\n`)
+        clientOut.write(`${JSON.stringify(outMsg)}\n`)
         return
-      }
-
-      let outMsg = msg
-      let rules: string[] = []
-      let redactedNow = 0
-      if (opts.redact && msg.result !== undefined) {
-        const { value, matches } = redactSecretsInValue(msg.result, 'result')
-        if (matches.length > 0) {
-          redactedNow = matches.length
-          rules = [...new Set(matches.map((m) => m.rule))]
-          stats.redactedSecrets += matches.length
-          outMsg = { ...msg, result: value }
-        }
       }
 
       const respTok = estimateTokens(JSON.stringify(outMsg.result ?? outMsg.error ?? {}))
