@@ -48,6 +48,7 @@ function transformEvent(rawEvent: string, transformPayload: SsePayloadTransform)
 export class SseTransform extends Transform {
   private readonly decoder = new StringDecoder('utf8')
   private buffer = ''
+  private streamStarted = false
 
   constructor(private readonly transformPayload: SsePayloadTransform) {
     super()
@@ -56,6 +57,10 @@ export class SseTransform extends Transform {
   _transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback): void {
     try {
       this.buffer += this.decoder.write(chunk)
+      if (!this.streamStarted && this.buffer.length > 0) {
+        if (this.buffer.startsWith('\uFEFF')) this.buffer = this.buffer.slice(1)
+        this.streamStarted = true
+      }
       for (;;) {
         const match = /\r?\n\r?\n/.exec(this.buffer)
         if (!match) break
