@@ -131,7 +131,7 @@ async function fetchWithSameOriginRedirects(
   initialUrl: URL,
   upstreamOrigin: string,
   init: Omit<RequestInit, 'body' | 'method'> & { method: string; body?: string | Buffer }
-): Promise<Response> {
+): Promise<{ response: Response; finalUrl: URL }> {
   let url: URL = initialUrl
   let method = init.method
   let body = init.body
@@ -146,15 +146,15 @@ async function fetchWithSameOriginRedirects(
       redirect: 'manual',
     })
     const location = response.headers.get('location')
-    if (!location || ![301, 302, 303, 307, 308].includes(response.status) || redirects === 5) return response
+    if (!location || ![301, 302, 303, 307, 308].includes(response.status) || redirects === 5) return { response, finalUrl: url }
 
     let next: URL
     try {
       next = new URL(location, url)
     } catch {
-      return response
+      return { response, finalUrl: url }
     }
-    if ((next.protocol !== 'http:' && next.protocol !== 'https:') || next.origin !== upstreamOrigin) return response
+    if ((next.protocol !== 'http:' && next.protocol !== 'https:') || next.origin !== upstreamOrigin) return { response, finalUrl: url }
 
     if (response.body) await response.body.cancel().catch(() => undefined)
     if ((response.status === 301 || response.status === 302 || response.status === 303) && method !== 'GET' && method !== 'HEAD') {
@@ -384,7 +384,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
       if (!res.writableEnded) abortController.abort()
     })
 
-    const upstreamResponse = await fetchWithSameOriginRedirects(target, upstream.origin, {
+    const { response: upstreamResponse, finalUrl: upstreamFinalUrl } = await fetchWithSameOriginRedirects(target, upstream.origin, {
       method,
       headers: outboundHeaders(req),
       body: outboundBody,
@@ -425,7 +425,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
             if (output.destroyed || output.writableEnded) return false
             return output.write(formatSseMessage(message))
           }
-          const rewrittenEndpoint = rewriteEndpointPayload(payload, target)
+          const rewrittenEndpoint = rewriteEndpointPayload(payload, upstreamFinalUrl)
           endpointKey = legacySessions.register(rewrittenEndpoint, endpointWriter)
           if (endpointKey) streamScope = `path:${endpointKey}`
           return rewrittenEndpoint
