@@ -248,15 +248,17 @@ export class JsonRpcInspector {
           listAliases.set(exposed.name, original.name)
         }
       }
-      for (const exposedName of currentExposedNames) {
-        this.ambiguousToolAliases.delete(exposedName)
-      }
       for (const exposedName of listAmbiguous) {
         this.toolNameAliases.delete(exposedName)
         this.ambiguousToolAliases.add(exposedName)
       }
       for (const [exposedName, originalName] of listAliases) {
-        if (!this.ambiguousToolAliases.has(exposedName)) {
+        if (this.ambiguousToolAliases.has(exposedName)) continue
+        const priorOriginal = this.toolNameAliases.get(exposedName)
+        if (priorOriginal !== undefined && priorOriginal !== originalName) {
+          this.toolNameAliases.delete(exposedName)
+          this.ambiguousToolAliases.add(exposedName)
+        } else {
           this.toolNameAliases.set(exposedName, originalName)
         }
       }
