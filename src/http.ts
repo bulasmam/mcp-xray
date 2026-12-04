@@ -190,12 +190,10 @@ function allowsLocalBrowserOrigin(req: http.IncomingMessage): boolean {
   }
 }
 
-function rewriteEndpointPayload(payload: string, localOrigin: string): string {
-  const trimmed = payload.trim()
-  if (!/^https?:\/\//i.test(trimmed)) return payload
+function rewriteEndpointPayload(payload: string, upstreamBase: URL): string {
   try {
-    const parsed = new URL(trimmed)
-    return `${localOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`
+    const parsed = new URL(payload.trim(), upstreamBase)
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`
   } catch {
     return payload
   }
@@ -376,10 +374,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
             return output.write(formatSseMessage(message))
           }
           endpointKey = legacySessions.register(payload, endpointWriter)
-          const localAddress = server.address()
-          const localPort = typeof localAddress === 'object' && localAddress ? localAddress.port : opts.port
-          const hostHeader = req.headers.host ?? `127.0.0.1:${localPort}`
-          return rewriteEndpointPayload(payload, `http://${hostHeader}`)
+          return rewriteEndpointPayload(payload, target)
         }
 
         try {
