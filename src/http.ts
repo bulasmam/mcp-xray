@@ -159,7 +159,7 @@ function upstreamRequestUrl(upstream: URL, reqUrl: string | undefined): URL {
   target.hash = ''
   if (incoming.pathname !== '/') {
     target.pathname = incoming.pathname
-    target.search = incoming.search
+    if (incoming.search) target.search = incoming.search
   } else if (incoming.search) {
     target.search = incoming.search
   }
