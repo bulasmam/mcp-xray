@@ -314,6 +314,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
       method,
       headers: outboundHeaders(req),
       body: outboundBody as BodyInit | undefined,
+      redirect: 'manual',
       signal: abortController.signal,
     })
 
