@@ -59,12 +59,7 @@ function formatSseMessage(message: unknown): string {
 function extractLegacySessionKey(endpointOrUrl: string): string | undefined {
   try {
     const parsed = new URL(endpointOrUrl, 'http://mcp-xray.local')
-    return (
-      parsed.searchParams.get('sessionId') ??
-      parsed.searchParams.get('session_id') ??
-      parsed.searchParams.get('session') ??
-      undefined
-    )
+    return `${parsed.pathname}${parsed.search}`
   } catch {
     return undefined
   }
@@ -373,8 +368,9 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
             if (output.destroyed || output.writableEnded) return false
             return output.write(formatSseMessage(message))
           }
-          endpointKey = legacySessions.register(payload, endpointWriter)
-          return rewriteEndpointPayload(payload, target)
+          const rewrittenEndpoint = rewriteEndpointPayload(payload, target)
+          endpointKey = legacySessions.register(rewrittenEndpoint, endpointWriter)
+          return rewrittenEndpoint
         }
 
         try {
