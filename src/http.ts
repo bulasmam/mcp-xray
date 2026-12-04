@@ -127,6 +127,47 @@ async function readUpstreamTextWithLimit(response: Response, maxBytes: number): 
   return text.startsWith('\uFEFF') ? text.slice(1) : text
 }
 
+async function fetchWithSameOriginRedirects(
+  initialUrl: URL,
+  upstreamOrigin: string,
+  init: Omit<RequestInit, 'body' | 'method'> & { method: string; body?: string | Buffer }
+): Promise<Response> {
+  let url: URL = initialUrl
+  let method = init.method
+  let body = init.body
+  const headers = new Headers(init.headers)
+
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    const response = await fetch(url, {
+      ...init,
+      method,
+      headers,
+      body: body as BodyInit | undefined,
+      redirect: 'manual',
+    })
+    const location = response.headers.get('location')
+    if (!location || ![301, 302, 303, 307, 308].includes(response.status) || redirects === 5) return response
+
+    let next: URL
+    try {
+      next = new URL(location, url)
+    } catch {
+      return response
+    }
+    if ((next.protocol !== 'http:' && next.protocol !== 'https:') || next.origin !== upstreamOrigin) return response
+
+    if (response.body) await response.body.cancel().catch(() => undefined)
+    if ((response.status === 301 || response.status === 302 || response.status === 303) && method !== 'GET' && method !== 'HEAD') {
+      method = 'GET'
+      body = undefined
+      headers.delete('content-type')
+    }
+    url = next
+  }
+
+  throw new Error('unreachable redirect loop state')
+}
+
 function outboundHeaders(req: http.IncomingMessage): Headers {
   const headers = new Headers()
   for (const [name, value] of Object.entries(req.headers)) {
@@ -328,11 +369,10 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
       if (!res.writableEnded) abortController.abort()
     })
 
-    const upstreamResponse = await fetch(target, {
+    const upstreamResponse = await fetchWithSameOriginRedirects(target, upstream.origin, {
       method,
       headers: outboundHeaders(req),
-      body: outboundBody as BodyInit | undefined,
-      redirect: 'manual',
+      body: outboundBody,
       signal: abortController.signal,
     })
 
