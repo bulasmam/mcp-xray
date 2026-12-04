@@ -157,7 +157,10 @@ async function fetchWithSameOriginRedirects(
     if ((next.protocol !== 'http:' && next.protocol !== 'https:') || next.origin !== upstreamOrigin) return { response, finalUrl: url }
 
     if (response.body) await response.body.cancel().catch(() => undefined)
-    if ((response.status === 301 || response.status === 302 || response.status === 303) && method !== 'GET' && method !== 'HEAD') {
+    const rewritesToGet = response.status === 303
+      ? method !== 'GET' && method !== 'HEAD'
+      : (response.status === 301 || response.status === 302) && method === 'POST'
+    if (rewritesToGet) {
       method = 'GET'
       body = undefined
       headers.delete('content-type')
