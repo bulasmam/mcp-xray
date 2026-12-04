@@ -109,6 +109,10 @@ export class JsonRpcInspector {
     return state
   }
 
+  releaseScope(scope: string): void {
+    this.states.delete(scope)
+  }
+
   processClientMessage(input: Record<string, unknown>, scope = 'default'): ClientInspection {
     const state = this.stateFor(scope)
     const msg = input

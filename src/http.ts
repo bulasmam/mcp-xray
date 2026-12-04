@@ -337,6 +337,9 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
     }
     const target = upstreamRequestUrl(upstream, req.url)
     const scope = scopeForRequest(req, target)
+    if (method === 'DELETE') {
+      res.once('close', () => inspector.releaseScope(scope))
+    }
     let body: Buffer | undefined
     if (method !== 'GET' && method !== 'HEAD') {
       try {
@@ -443,6 +446,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
 
       res.on('close', () => {
         if (endpointKey && endpointWriter) legacySessions.unregister(endpointKey, endpointWriter)
+        if (endpointKey) inspector.releaseScope(`path:${endpointKey}`)
         nodeBody.destroy()
         output.destroy()
       })
