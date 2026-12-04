@@ -49,6 +49,12 @@ interface PendingReq {
   startedAt: number
 }
 
+interface InspectorState {
+  pending: Map<string | number, PendingReq>
+  toolNameAliases: Map<string, string>
+  ambiguousToolAliases: Set<string>
+}
+
 export type ClientInspection =
   | { action: 'forward'; message: Record<string, unknown> }
   | { action: 'respond'; message: Record<string, unknown> }
@@ -69,9 +75,7 @@ export class JsonRpcInspector {
     payloadTokens: 0,
   }
 
-  private readonly pending = new Map<string | number, PendingReq>()
-  private readonly toolNameAliases = new Map<string, string>()
-  private readonly ambiguousToolAliases = new Set<string>()
+  private readonly states = new Map<string, InspectorState>()
   private readonly errOut: Writable
 
   constructor(private readonly opts: ProxyOptions, banner?: string) {
@@ -92,7 +96,21 @@ export class JsonRpcInspector {
     }
   }
 
-  processClientMessage(input: Record<string, unknown>): ClientInspection {
+  private stateFor(scope: string): InspectorState {
+    let state = this.states.get(scope)
+    if (!state) {
+      state = {
+        pending: new Map<string | number, PendingReq>(),
+        toolNameAliases: new Map<string, string>(),
+        ambiguousToolAliases: new Set<string>(),
+      }
+      this.states.set(scope, state)
+    }
+    return state
+  }
+
+  processClientMessage(input: Record<string, unknown>, scope = 'default'): ClientInspection {
+    const state = this.stateFor(scope)
     const msg = input
     const id = msg.id as string | number | undefined
     const method = typeof msg.method === 'string' ? msg.method : undefined
@@ -103,10 +121,10 @@ export class JsonRpcInspector {
     const params = (msg.params ?? {}) as Record<string, unknown>
     const exposedToolName =
       method === 'tools/call' && typeof params.name === 'string' ? params.name : undefined
-    const toolName = exposedToolName ? this.toolNameAliases.get(exposedToolName) ?? exposedToolName : undefined
+    const toolName = exposedToolName ? state.toolNameAliases.get(exposedToolName) ?? exposedToolName : undefined
 
     if (id !== undefined) {
-      this.pending.set(id, { method, toolName, startedAt: Date.now() })
+      state.pending.set(id, { method, toolName, startedAt: Date.now() })
     }
 
     if (method !== 'tools/call' || !toolName) {
@@ -114,7 +132,7 @@ export class JsonRpcInspector {
     }
 
     this.stats.toolCalls++
-    const decision = exposedToolName && this.ambiguousToolAliases.has(exposedToolName)
+    const decision = exposedToolName && state.ambiguousToolAliases.has(exposedToolName)
       ? {
           blocked: true,
           rule: 'ambiguous-redacted-tool-name',
@@ -138,7 +156,7 @@ export class JsonRpcInspector {
       })
 
       if (id === undefined) return { action: 'drop' }
-      this.pending.delete(id)
+      state.pending.delete(id)
       return {
         action: 'respond',
         message: {
@@ -197,11 +215,12 @@ export class JsonRpcInspector {
     return { action: 'forward', message: forwardMsg }
   }
 
-  processServerMessage(msg: Record<string, unknown>): Record<string, unknown> {
+  processServerMessage(msg: Record<string, unknown>, scope = 'default'): Record<string, unknown> {
+    const state = this.stateFor(scope)
     const id = msg.id as string | number | undefined
     const isResponse = id !== undefined && msg.method === undefined && (msg.result !== undefined || msg.error !== undefined)
-    const reqInfo = isResponse ? this.pending.get(id) : undefined
-    if (isResponse) this.pending.delete(id)
+    const reqInfo = isResponse ? state.pending.get(id) : undefined
+    if (isResponse) state.pending.delete(id)
 
     const latencyMs = reqInfo ? Date.now() - reqInfo.startedAt : undefined
 
@@ -248,18 +267,19 @@ export class JsonRpcInspector {
           listAliases.set(exposed.name, original.name)
         }
       }
+      for (const exposedName of currentExposedNames) {
+        state.ambiguousToolAliases.delete(exposedName)
+      }
+      for (const exposedName of state.toolNameAliases.keys()) {
+        if (!currentExposedNames.has(exposedName)) state.toolNameAliases.delete(exposedName)
+      }
       for (const exposedName of listAmbiguous) {
-        this.toolNameAliases.delete(exposedName)
-        this.ambiguousToolAliases.add(exposedName)
+        state.toolNameAliases.delete(exposedName)
+        state.ambiguousToolAliases.add(exposedName)
       }
       for (const [exposedName, originalName] of listAliases) {
-        if (this.ambiguousToolAliases.has(exposedName)) continue
-        const priorOriginal = this.toolNameAliases.get(exposedName)
-        if (priorOriginal !== undefined && priorOriginal !== originalName) {
-          this.toolNameAliases.delete(exposedName)
-          this.ambiguousToolAliases.add(exposedName)
-        } else {
-          this.toolNameAliases.set(exposedName, originalName)
+        if (!state.ambiguousToolAliases.has(exposedName)) {
+          state.toolNameAliases.set(exposedName, originalName)
         }
       }
       const schemaTok = estimateTokens(JSON.stringify(tools))

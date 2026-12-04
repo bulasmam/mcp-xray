@@ -240,18 +240,28 @@ function rewriteEndpointPayload(payload: string, upstreamBase: URL): string {
   }
 }
 
-function processServerPayload(inspector: JsonRpcInspector, payload: unknown): unknown {
+function processServerPayload(inspector: JsonRpcInspector, payload: unknown, scope = 'default'): unknown {
   if (Array.isArray(payload)) {
-    return payload.map((item) => (isRecord(item) ? inspector.processServerMessage(item) : item))
+    return payload.map((item) => processServerPayload(inspector, item, scope))
   }
-  return isRecord(payload) ? inspector.processServerMessage(payload) : payload
+  return isRecord(payload) ? inspector.processServerMessage(payload, scope) : payload
 }
 
-function processClientPayload(inspector: JsonRpcInspector, payload: unknown): ClientPayloadResult {
+function scopeForTarget(target: URL): string {
+  return `path:${target.pathname}${target.search}`
+}
+
+function scopeForRequest(req: http.IncomingMessage, target: URL): string {
+  const sessionHeader = req.headers['mcp-session-id']
+  const sessionId = Array.isArray(sessionHeader) ? sessionHeader[0] : sessionHeader
+  return sessionId ? `mcp:${sessionId}` : scopeForTarget(target)
+}
+
+function processClientPayload(inspector: JsonRpcInspector, payload: unknown, scope = 'default'): ClientPayloadResult {
   const localResponses: Record<string, unknown>[] = []
   const inspectOne = (item: unknown): { forward?: unknown } => {
     if (!isRecord(item)) return { forward: item }
-    const inspected = inspector.processClientMessage(item)
+    const inspected = inspector.processClientMessage(item, scope)
     if (inspected.action === 'forward') return { forward: inspected.message }
     if (inspected.action === 'respond') localResponses.push(inspected.message)
     return {}
@@ -323,6 +333,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
       return
     }
     const target = upstreamRequestUrl(upstream, req.url)
+    const scope = scopeForRequest(req, target)
     let body: Buffer | undefined
     if (method !== 'GET' && method !== 'HEAD') {
       try {
@@ -351,7 +362,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
       }
 
       if (isJson) {
-        const processed = processClientPayload(inspector, parsed)
+        const processed = processClientPayload(inspector, parsed, scope)
         outboundBody = processed.forwardText
         localResponses = injectLegacyResponses(target, processed.localResponses)
         batch = processed.batch
@@ -401,6 +412,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
       const output = new PassThrough()
       let endpointKey: string | undefined
       let endpointWriter: LegacyWriter | undefined
+      let streamScope = scope
 
       output.pipe(res)
       for (const message of localResponses) {
@@ -415,11 +427,12 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
           }
           const rewrittenEndpoint = rewriteEndpointPayload(payload, target)
           endpointKey = legacySessions.register(rewrittenEndpoint, endpointWriter)
+          if (endpointKey) streamScope = `path:${endpointKey}`
           return rewrittenEndpoint
         }
 
         try {
-          return JSON.stringify(processServerPayload(inspector, JSON.parse(payload)))
+          return JSON.stringify(processServerPayload(inspector, JSON.parse(payload), streamScope))
         } catch {
           return payload
         }
@@ -441,7 +454,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
       const text = await readUpstreamTextWithLimit(upstreamResponse, MAX_BODY_BYTES)
       let out = text
       try {
-        let processed = processServerPayload(inspector, JSON.parse(text))
+        let processed = processServerPayload(inspector, JSON.parse(text), scope)
         processed = responsePayloadWithBlockedResponses(processed, localResponses, batch)
         out = JSON.stringify(processed)
       } catch {
