@@ -1,6 +1,6 @@
 {
   "name": "@posewalker/mcp-xray",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Live stdio JSON-RPC firewall, secret leak redactor, and schema token profiler for MCP servers (Claude Code, Cursor, Codex, Hermes). Zero runtime dependencies.",
   "type": "module",
   "license": "MIT",
