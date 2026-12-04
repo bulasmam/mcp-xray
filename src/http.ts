@@ -358,6 +358,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
     const contentType = (upstreamResponse.headers.get('content-type') ?? '').toLowerCase()
 
     if (contentType.includes('text/event-stream') && upstreamResponse.body) {
+      res.flushHeaders()
       const nodeBody = Readable.fromWeb(upstreamResponse.body as NodeWebReadableStream<Uint8Array>)
       const output = new PassThrough()
       let endpointKey: string | undefined
