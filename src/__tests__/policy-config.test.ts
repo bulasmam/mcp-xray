@@ -11,6 +11,7 @@ import {
   redactSecretsInValue,
   type RuntimePolicy,
 } from '../policy.js'
+import { JsonRpcInspector } from '../inspector.js'
 import { attachProxyStreams } from '../proxy.js'
 
 const tempDirs: string[] = []
@@ -435,3 +436,45 @@ customRedactions:
   })
 
 })
+
+describe('scoped tool alias inspection', () => {
+  it('isolates redacted aliases by session and allows same-session replacements', () => {
+    const policy: RuntimePolicy = {
+      allowTools: [],
+      denyTools: [],
+      domainAllowlist: [],
+      customRedactionPatterns: [compileCustomRedactionPattern('Acme tool token', 'ACME_TOOL', 'acme_[a-z0-9]+')],
+    }
+    const inspector = new JsonRpcInspector({ redact: true, blockDestructive: true, quiet: true, policy })
+
+    const listTools = (scope: string, id: number, toolName: string): string => {
+      inspector.processClientMessage({ jsonrpc: '2.0', id, method: 'tools/list', params: {} }, scope)
+      const response = inspector.processServerMessage(
+        { jsonrpc: '2.0', id, result: { tools: [{ name: toolName }] } },
+        scope
+      )
+      return ((response.result as { tools: { name: string }[] }).tools[0].name)
+    }
+
+    const callTool = (scope: string, id: number, exposedName: string): string | undefined => {
+      const inspected = inspector.processClientMessage(
+        { jsonrpc: '2.0', id, method: 'tools/call', params: { name: exposedName, arguments: {} } },
+        scope
+      )
+      expect(inspected.action).toBe('forward')
+      return inspected.action === 'forward'
+        ? ((inspected.message.params as { name?: string }).name)
+        : undefined
+    }
+
+    const exposedOne = listTools('session-one', 1, 'acme_111111111111')
+    const exposedTwo = listTools('session-two', 2, 'acme_222222222222')
+    expect(exposedOne).toBe(exposedTwo)
+    expect(callTool('session-one', 3, exposedOne)).toBe('acme_111111111111')
+    expect(callTool('session-two', 4, exposedTwo)).toBe('acme_222222222222')
+
+    const replacementExposed = listTools('session-one', 5, 'acme_333333333333')
+    expect(callTool('session-one', 6, replacementExposed)).toBe('acme_333333333333')
+  })
+})
+
