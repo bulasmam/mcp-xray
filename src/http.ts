@@ -418,7 +418,9 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
       res.end()
       return
     }
-    Readable.fromWeb(upstreamResponse.body as NodeWebReadableStream<Uint8Array>).pipe(res)
+    pipeline(Readable.fromWeb(upstreamResponse.body as NodeWebReadableStream<Uint8Array>), res, (err) => {
+      if (err && !res.destroyed) res.destroy(err)
+    })
   }
 
   const server = http.createServer((req, res) => {
