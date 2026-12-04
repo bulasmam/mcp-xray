@@ -123,7 +123,8 @@ async function readUpstreamTextWithLimit(response: Response, maxBytes: number): 
     stream.destroy()
     throw err
   }
-  return Buffer.concat(chunks).toString('utf8')
+  const text = Buffer.concat(chunks).toString('utf8')
+  return text.startsWith('\uFEFF') ? text.slice(1) : text
 }
 
 function outboundHeaders(req: http.IncomingMessage): Headers {
