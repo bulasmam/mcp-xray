@@ -112,6 +112,25 @@ async function readRequestBody(req: http.IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
+async function readUpstreamTextWithLimit(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return ''
+  const stream = Readable.fromWeb(response.body as NodeWebReadableStream<Uint8Array>)
+  const chunks: Buffer[] = []
+  let size = 0
+  try {
+    for await (const chunk of stream) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      size += buf.length
+      if (size > maxBytes) throw new Error(`upstream response body exceeds ${maxBytes} bytes`)
+      chunks.push(buf)
+    }
+  } catch (err) {
+    stream.destroy()
+    throw err
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 function outboundHeaders(req: http.IncomingMessage): Headers {
   const headers = new Headers()
   for (const [name, value] of Object.entries(req.headers)) {
@@ -382,7 +401,7 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
     }
 
     if ((contentType.includes('application/json') || contentType.includes('+json')) && upstreamResponse.body) {
-      const text = await upstreamResponse.text()
+      const text = await readUpstreamTextWithLimit(upstreamResponse, MAX_BODY_BYTES)
       let out = text
       try {
         let processed = processServerPayload(inspector, JSON.parse(text))

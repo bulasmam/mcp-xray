@@ -3,6 +3,8 @@ import { Transform, type TransformCallback } from 'node:stream'
 
 export type SsePayloadTransform = (payload: string, eventName?: string) => string
 
+const MAX_EVENT_BUFFER_CHARS = 32 * 1024 * 1024
+
 function fieldValue(line: string, field: string): string | undefined {
   if (!line.startsWith(`${field}:`)) return undefined
   const value = line.slice(field.length + 1)
@@ -60,6 +62,9 @@ export class SseTransform extends Transform {
       if (!this.streamStarted && this.buffer.length > 0) {
         if (this.buffer.startsWith('\uFEFF')) this.buffer = this.buffer.slice(1)
         this.streamStarted = true
+      }
+      if (this.buffer.length > MAX_EVENT_BUFFER_CHARS) {
+        throw new Error('SSE event exceeds maximum buffered size')
       }
       for (;;) {
         const match = /\r?\n\r?\n/.exec(this.buffer)
