@@ -1,4 +1,4 @@
-# @posewalker/mcp-xray — Live Stdio Firewall, Secret Redactor & Token Profiler for MCP Servers
+# @posewalker/mcp-xray — Live MCP Firewall, Secret Redactor & Token Profiler
 
 [![npm version](https://img.shields.io/npm/v/@posewalker/mcp-xray.svg?color=9af8ac)](https://www.npmjs.com/package/@posewalker/mcp-xray)
 [![License: MIT](https://img.shields.io/badge/License-MIT-9af8ac.svg)](LICENSE)
@@ -6,10 +6,10 @@
 
 > **See what your MCP servers are actually executing, leaking, and costing in context tokens — before it reaches Claude Code, Cursor, Codex CLI, or Hermes.**
 
-`mcp-xray` sits transparently between your coding agent and any stdio MCP server (`npx`, `uvx`, Python, Go, Node). Every `tools/list` and `tools/call` payload passes through an in-memory JSON-RPC 2.0 firewall with **zero runtime dependencies**.
+`mcp-xray` sits transparently between your coding agent and any stdio, Streamable HTTP, or legacy HTTP+SSE MCP server (`npx`, `uvx`, Python, Go, Node, or remote HTTP endpoints). Every `tools/list` and `tools/call` payload passes through an in-memory JSON-RPC 2.0 firewall with **zero runtime dependencies**.
 
 ```text
-[Claude Code / Cursor / Codex]  <--stdio-->  [mcp-xray firewall]  <--stdio-->  [Any MCP Server]
+[Claude Code / Cursor / Codex]  <-stdio/HTTP->  [mcp-xray firewall]  <-stdio/HTTP/SSE->  [Any MCP Server]
                                                    │
                                                    ├─ Measures tools/list schema token tax
                                                    ├─ Scrubs leaked API keys / DB URIs ([REDACTED])
@@ -68,6 +68,38 @@ npx -y @posewalker/mcp-xray -- npx -y @modelcontextprotocol/server-filesystem ./
 npx -y @posewalker/mcp-xray audit /tmp/pg-mcp.jsonl
 ```
 
+
+## HTTP/SSE MCP Servers (`serve` mode)
+
+For remote MCP servers, run `mcp-xray` as a loopback HTTP reverse proxy and point the client at the local URL instead of the upstream URL:
+
+```bash
+npx -y @posewalker/mcp-xray serve --upstream https://example.com/mcp --port 8788
+# client endpoint: http://127.0.0.1:8788/mcp
+```
+
+Example `.mcp.json` shape for a Streamable HTTP server:
+
+```json
+{
+  "mcpServers": {
+    "remote-firewalled": {
+      "type": "http",
+      "url": "http://127.0.0.1:8788/mcp"
+    }
+  }
+}
+```
+
+Transport behavior:
+
+- **Streamable HTTP:** POST JSON responses, POST SSE responses, GET SSE streams, DELETE session termination, and `Mcp-Session-Id` headers are proxied transparently.
+- **Legacy HTTP+SSE:** `endpoint` events are rewritten when needed so clients keep POSTing through the proxy; blocked `tools/call` responses are injected into the owning SSE stream instead of being silently dropped.
+- **Security:** the listener is bound to `127.0.0.1` and rejects browser requests with non-loopback `Origin`/`Host` headers to reduce DNS-rebinding risk.
+- **Path mapping:** local paths mirror upstream paths. If `--upstream` already ends in `/mcp`, both `http://127.0.0.1:8788/` and `http://127.0.0.1:8788/mcp` reach that endpoint; legacy POST paths such as `/messages?...` are forwarded unchanged.
+
+The same `--policy`, `--log`, `--no-redact`, `--no-block`, and `--quiet` flags apply in `serve` mode.
+
 ## Security & Firewall Rules Built In
 
 - **Credential Leak Redaction (Both Directions):** Detects and scrubs OpenAI/Anthropic `sk-` / `sk-ant-` keys, GitHub `ghp_` / `github_pat_` tokens, Google `AIza` keys, AWS `AKIA` keys, `Bearer` tokens, PEM private keys, and database password URIs (`://user:pass@host`) before tool outputs ever enter your LLM prompt context.
@@ -98,7 +130,7 @@ customRedactions:
     regex: 'acme_[A-Za-z0-9]{12,}'
 ```
 
-Run it in front of any stdio MCP server:
+Run it in front of any stdio MCP server or HTTP/SSE endpoint:
 
 ```bash
 npx -y @posewalker/mcp-xray --policy .mcp-xray.yaml -- npx -y @modelcontextprotocol/server-filesystem ./repo
@@ -120,6 +152,8 @@ Policy semantics:
 | `--log <file>` | `off` | Append JSONL audit events to file |
 | `--policy <file>` | `off` | Load workspace tool/domain/custom-secret policy |
 | `--quiet` | `false` | Silence stderr terminal trace |
+| `--upstream <url>` | `serve` required | Remote MCP endpoint/origin for HTTP/SSE proxy mode |
+| `--port <port>` | `8788` | Loopback listen port for HTTP/SSE proxy mode |
 
 ## Companion Browser UI
 
