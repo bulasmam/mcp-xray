@@ -9,6 +9,7 @@ const MAX_BODY_BYTES = 32 * 1024 * 1024
 
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
+  'content-encoding',
   'content-length',
   'host',
   'keep-alive',
@@ -259,6 +260,10 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
     }
 
     const method = (req.method ?? 'GET').toUpperCase()
+    if ((method === 'POST' || method === 'PUT' || method === 'PATCH') && req.headers['content-encoding']) {
+      writePlain(res, 415, 'mcp-xray does not proxy compressed JSON-RPC request bodies\n')
+      return
+    }
     const target = upstreamRequestUrl(upstream, req.url)
     let body: Buffer | undefined
     if (method !== 'GET' && method !== 'HEAD') {
