@@ -338,7 +338,11 @@ export async function startHttpProxy(upstreamRaw: string, opts: HttpProxyOptions
     const target = upstreamRequestUrl(upstream, req.url)
     const scope = scopeForRequest(req, target)
     if (method === 'DELETE') {
-      res.once('close', () => inspector.releaseScope(scope))
+      res.once('close', () => {
+        if ((res.statusCode >= 200 && res.statusCode < 300) || res.statusCode === 404) {
+          inspector.releaseScope(scope)
+        }
+      })
     }
     let body: Buffer | undefined
     if (method !== 'GET' && method !== 'HEAD') {
